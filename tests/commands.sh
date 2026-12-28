@@ -200,6 +200,7 @@ if [ -n "${XORM:-}" ]; then
     refuses "has no migrations" "$ace" migrate
     refuses "use a to z" "$ace" migrate generate "Create Products"
     says "Made migration/src/m" "$ace" migrate generate create_order_items
+    echo 'export function cents(price: i64) -> i64 { return price * 100i64; }' > migration/src/money.xen
     refuses "which database" "$ace" migrate up
     echo 'DATABASE_URL="sqlite://shop.db"' > .env
     says "pending  m" "$ace" migrate status
