@@ -1,0 +1,228 @@
+grab { to_json } from "toml";
+grab { object_or_panic, parse_or_panic, kind_or_panic } from "std::json";
+grab { exists } from "std::fs";
+grab { cwd } from "std::env";
+grab { split, join, trim, slice, starts_with, ends_with, index_of } from "std::text";
+grab { is_range } from "versions";
+grab { fail, read_file, part } from "tools";
+
+# A package that another one, or the project, asks for.
+export struct Need {
+    name: string,
+    # Which versions will do, or nothing for any.
+    wanted: string = "",
+    # Its repository, or nothing if the list of packages knows it.
+    git: string = "",
+    # A folder on this computer, which ace leaves alone.
+    path: string = "",
+    by: string
+}
+
+export struct Manifest {
+    name: string,
+    version: string,
+    needs: list<Need> = []
+}
+
+struct Package {
+    name: string,
+    version: string = "0.0.0"
+}
+
+struct Source {
+    version: string = "",
+    git: string = "",
+    path: string = ""
+}
+
+# The folder of the project that the user is in.
+export function find_project() -> string {
+    let start = match cwd() {
+        Pass(folder) => folder
+        Fail(error) => ""
+    };
+
+    let mut folder = start;
+    while (folder != "") {
+        if (exists(folder + "/xenith.toml")) return folder;
+        let parts = split(folder, "/");
+        folder = join(part(parts, 0, len(parts) - 1), "/");
+    }
+
+    fail("there is no xenith.toml here or in a folder above; `ace new` starts a project");
+    return "";
+}
+
+export function read_manifest(folder: string) -> Manifest {
+    return parse_manifest(read_file(folder + "/xenith.toml"), folder + "/xenith.toml");
+}
+
+export function parse_manifest(text: string, place: string) -> Manifest {
+    try {
+        let tables = object_or_panic(to_json(text));
+        if (!contains(tables, "package")) fail("[package] is missing");
+
+        let package: Package = deserialize(tables["package"]);
+        let mut needs: list<Need> = [];
+        if (contains(tables, "dependencies")) {
+            for (name, value in object_or_panic(tables["dependencies"])) {
+                needs = append(needs, read_need(name, value, package.name));
+            }
+        }
+
+        return Manifest {
+            name: package.name,
+            version: package.version,
+            needs: needs
+        };
+    } catch (error) {
+        panic("{place}: {error.message}");
+    }
+}
+
+function read_need(name: string, json: string, by: string) -> Need {
+    if (!is_name(name)) fail("`{name}` can't be the name of a package: use a to z, digits and _");
+
+    let is_text = kind_or_panic(parse_or_panic(json)) == "string";
+    let source = is_text ? version_only(deserialize<string>(json)) : read_source(name, json);
+    if (source.version != "" && !is_range(source.version)) {
+        fail("`{source.version}` isn't a version for `{name}`: write it like 1.2 or =1.2.3");
+    }
+
+    return Need {
+        name: name,
+        wanted: source.version,
+        git: source.git == "" ? "" : address(source.git),
+        path: source.path,
+        by: by
+    };
+}
+
+function version_only(version: string) -> Source {
+    if (version == "") fail("a dependency can't have an empty version");
+
+    return Source {
+        version: version
+    };
+}
+
+function read_source(name: string, json: string) -> Source {
+    for (key, value in object_or_panic(json)) {
+        if (key != "version" && key != "git" && key != "path") fail("`{name}` can't have `{key}`; it takes `version`, `git` or `path`");
+    }
+
+    let source: Source = deserialize(json);
+    if (source.path != "" && source.git != "") fail("`{name}` can't have both `path` and `git`");
+    if (source.path == "" && source.git == "" && source.version == "") fail("`{name}` needs a version");
+
+    return source;
+}
+
+export function is_name(text: string) -> bool {
+    let data = bytes(text);
+    if (len(data) == 0 || len(data) > 64 || data[0] < 97 || data[0] > 122) return false;
+    for (i in range(0, len(data))) {
+        let byte = data[i];
+        if (!(byte >= 97 && byte <= 122) && !(byte >= 48 && byte <= 57) && byte != 95) return false;
+    }
+
+    return true;
+}
+
+# The full address of a repository, from one as people write it: `github.com/ama/shop`.
+export function address(text: string) -> string {
+    let mut found = text;
+    if (starts_with(found, "git@")) found = "ssh://" + replace_first(found, ":", "/");
+    if (ends_with(found, "/")) found = slice(found, 0, len(found) - 1);
+    if (contains(found, "github.com/") && ends_with(found, ".git")) found = slice(found, 0, len(found) - 4);
+    if (starts_with(found, "https://") || starts_with(found, "ssh://") || starts_with(found, "/")) return found;
+    if (contains(found, "://") || starts_with(found, "-")) fail("`{text}` can't be a repository: use an https:// address");
+    if (!contains(split(found, "/")[0], ".")) fail("`{text}` isn't the address of a repository, like github.com/ama/shop");
+
+    return "https://" + found;
+}
+
+# The address that works for everyone, from one that needs the key of its owner.
+export function public_address(text: string) -> string {
+    let found = address(text);
+    let start = "ssh://git@";
+
+    return starts_with(found, start) ? "https://" + slice(found, len(start), len(found)) : found;
+}
+
+function replace_first(text: string, part: string, other: string) -> string {
+    return match index_of(text, part) {
+        Some(place) => slice(text, 0, place) + other + slice(text, place + len(part), len(text))
+        None => text
+    };
+}
+
+# --- Changing the file ---
+#
+# Only the line of a dependency changes. Comments and the order of things stay.
+
+# The name that a line in `[dependencies]` gives a value to.
+function name_on(line: string) -> string {
+    return match index_of(line, "=") {
+        Some(place) => trim(slice(line, 0, place))
+        None => ""
+    };
+}
+
+function is_header(line: string) -> bool {
+    return starts_with(trim(line), "[");
+}
+
+# Whether a line is `[dependencies]`, maybe with a comment after it.
+function opens_dependencies(line: string) -> bool {
+    return trim(split(line, "#")[0]) == "[dependencies]";
+}
+
+# The text of a manifest with this dependency, which replaces one with the same name.
+export function with_dependency(text: string, name: string, value: string) -> string {
+    let entry = "{name} = {value}";
+    let mut lines: list<string> = [];
+    let mut inside = false;
+    let mut found = false;
+    # After the last dependency, before blank lines that follow it.
+    let mut place = -1;
+
+    for (line in split(text, "\n")) {
+        if (is_header(line)) inside = opens_dependencies(line);
+        if (inside && !is_header(line) && name_on(line) == name) {
+            lines = append(lines, entry);
+            found = true;
+        } else {
+            lines = append(lines, line);
+        }
+        if (inside && trim(line) != "") place = len(lines);
+    }
+
+    if (found) return join(lines, "\n");
+    if (place < 0) return trim_end(text) + "\n\n[dependencies]\n" + entry + "\n";
+
+    let before = part(lines, 0, place);
+    let rest = part(lines, place, len(lines));
+
+    return join(append(before, entry) + (len(rest) == 0 ? [""] : rest), "\n");
+}
+
+export function without_dependency(text: string, name: string) -> string {
+    let mut lines: list<string> = [];
+    let mut inside = false;
+    for (line in split(text, "\n")) {
+        if (is_header(line)) inside = opens_dependencies(line);
+        if (!inside || is_header(line) || name_on(line) != name) lines = append(lines, line);
+    }
+
+    return join(lines, "\n");
+}
+
+function trim_end(text: string) -> string {
+    let start = index_of(text, trim(text));
+
+    return match start {
+        Some(place) => slice(text, 0, place + len(trim(text)))
+        None => text
+    };
+}
