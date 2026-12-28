@@ -1,0 +1,209 @@
+grab { read_toml } from "toml";
+grab { slice, starts_with } from "std::text";
+grab { Need, Manifest, parse_manifest, is_name, address } from "manifest";
+grab { Release, need_text, needs_of, key_of } from "resolver";
+grab { Version, parse_version, compare, is_version } from "versions";
+grab { fetch_repository, tags_of, head_of, file_at, is_commit } from "git";
+grab { fail, setting, part } from "tools";
+
+# The list of packages is a repository with a file `packages/<name>.toml` for each.
+const LIST: string = "https://github.com/jhayonline/packages";
+
+export struct Listed {
+    commit: string,
+    fingerprint: string,
+    needs: map<string, string> = {}
+}
+
+export struct Listing {
+    name: string,
+    git: string,
+    versions: map<string, Listed> = {}
+}
+
+export function list_address() -> string {
+    return address(setting("ACE_LIST", LIST));
+}
+
+export function listing_path(name: string) -> string {
+    return "packages/" + name + ".toml";
+}
+
+# What the list says about a package, or `None` if it isn't there.
+export function find_listing(list_folder: string, name: string) -> Option<Listing> {
+    let mut text = "";
+    try {
+        text = file_at(list_folder, head_of(list_folder), listing_path(name));
+    } catch (error) {
+        return None;
+    }
+
+    try {
+        let listing: Listing = read_toml(text);
+
+        return Some(listing);
+    } catch (error) {
+        panic("the list of packages has a mistake in `{name}`: {error.message}");
+    }
+}
+
+function listed_releases(list_folder: string, name: string) -> list<Release> {
+    let listing = match find_listing(list_folder, name) {
+        Some(found) => found
+        None => unknown(name)
+    };
+
+    let mut releases: list<Release> = [];
+    for (version, entry in listing.versions) {
+        let release = Release {
+            name: name,
+            version: version,
+            git: address(listing.git),
+            listed: true,
+            commit: entry.commit,
+            fingerprint: entry.fingerprint,
+            needs: entry.needs
+        };
+        check_release(release);
+        releases = append(releases, release);
+    }
+
+    return releases;
+}
+
+function unknown(name: string) -> Listing {
+    fail("there is no package `{name}` in the list; for one that isn't listed, name its repository, as in `ace grab github.com/ama/{name}`");
+
+    return Listing {
+        name: name,
+        git: ""
+    };
+}
+
+# What comes from others becomes names of folders and words of commands, so it has to be right.
+export function check_release(release: Release) -> null {
+    if (!is_name(release.name)) fail("`{release.name}` can't be the name of a package");
+    if (!is_version(release.version)) fail("`{release.name}` has the version `{release.version}`, which isn't one like 1.2.3");
+    if (!is_commit(release.commit)) fail("`{release.name}` {release.version} doesn't say its commit");
+    if (address(release.git) != release.git) fail("`{release.name}` doesn't say its repository");
+    for (name, text in release.needs) if (!is_name(name)) fail("`{release.name}` needs `{name}`, which can't be the name of a package");
+}
+
+# The releases of a repository that isn't in the list: its tags such as `v1.2.0`. One without
+# any has the version that its xenith.toml says.
+export function tagged_releases(git: string) -> list<Release> {
+    let folder = fetch_repository(git);
+    let mut releases: list<Release> = [];
+    for (tag in tags_of(folder)) {
+        let version = starts_with(tag.name, "v") ? slice(tag.name, 1, len(tag.name)) : tag.name;
+        if (!is_version(version)) skip;
+        try {
+            releases = append(releases, release_at(folder, git, tag.commit, version));
+        } catch (error) {
+            # It is from before this was a package, or a mistake that a newer one fixed.
+        }
+    }
+    if (len(releases) > 0) return newest_first(releases);
+
+    return [release_at(folder, git, head_of(folder), "")];
+}
+
+function release_at(folder: string, git: string, commit: string, version: string) -> Release {
+    let manifest = manifest_at(folder, git, commit);
+    let release = Release {
+        name: manifest.name,
+        version: version == "" ? manifest.version : version,
+        git: git,
+        commit: commit,
+        needs: needs_map(manifest)
+    };
+    check_release(release);
+
+    return release;
+}
+
+function manifest_at(folder: string, git: string, commit: string) -> Manifest {
+    try {
+        return parse_manifest(file_at(folder, commit, "xenith.toml"), git);
+    } catch (error) {
+        panic("{git} isn't a Xenith package that ace can use: {error.message}");
+    }
+}
+
+export function needs_map(manifest: Manifest) -> map<string, string> {
+    let mut needs: map<string, string> = {};
+    for (need in manifest.needs) needs[need.name] = need.path == "" ? need_text(need) : "";
+
+    return needs;
+}
+
+# The releases of what is needed, and of all that those need, the newest first.
+export function known_releases(needs: list<Need>, preferred: list<Release>) -> map<string, list<Release>> {
+    let mut known: map<string, list<Release>> = {};
+    let mut waiting = needs;
+    let mut list_folder = "";
+    let mut place = 0;
+
+    while (place < len(waiting)) {
+        let need = waiting[place];
+        place += 1;
+        let key = key_of(need.name, need.git);
+        if (need.path != "" || contains(known, key)) skip;
+
+        if (need.git == "" && list_folder == "") list_folder = fetch_repository(list_address());
+        let found = need.git == "" ? listed_releases(list_folder, need.name) : tagged_releases(need.git);
+        let ordered = prefer(newest_first(named(found, need)), preferred);
+        known[key] = ordered;
+        for (release in ordered) waiting = waiting + needs_of(release);
+    }
+
+    return known;
+}
+
+# Without the releases from when the package had another name.
+function named(releases: list<Release>, need: Need) -> list<Release> {
+    let mut found: list<Release> = [];
+    for (release in releases) if (release.name == need.name) found = append(found, release);
+    if (len(found) == 0 && len(releases) > 0) {
+        let other = releases[0].name;
+        fail("{need.git} is the package `{other}`, and not `{need.name}`");
+    }
+
+    return found;
+}
+
+function newest_first(releases: list<Release>) -> list<Release> {
+    let mut ordered: list<Release> = [];
+    for (release in releases) {
+        let mut place = 0;
+        while (place < len(ordered) && is_newer(ordered[place].version, release.version)) place += 1;
+        let before = part(ordered, 0, place);
+        let after = part(ordered, place, len(ordered));
+        ordered = append(before, release) + after;
+    }
+
+    return ordered;
+}
+
+export function is_newer(left: string, right: string) -> bool {
+    return match parse_version(left) {
+        Some(a) => is_newer_than(a, right)
+        None => false
+    };
+}
+
+function is_newer_than(left: Version, right: string) -> bool {
+    return match parse_version(right) {
+        Some(b) => compare(left, b) > 0
+        None => true
+    };
+}
+
+# The release that the project has now comes first, so that nothing changes without a reason.
+function prefer(releases: list<Release>, preferred: list<Release>) -> list<Release> {
+    let mut first: list<Release> = [];
+    if (len(releases) == 0) return releases;
+    for (release in preferred) if (release.name == releases[0].name && release.git == releases[0].git) first = [release];
+
+    return len(first) == 0 ? releases : first + releases;
+}
