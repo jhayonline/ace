@@ -223,6 +223,16 @@ if [ -n "${XORM:-}" ]; then
     says "Applied" "$ace" migrate up 1
     says "Dropped all tables" "$ace" migrate fresh
 
+    refuses "say what to generate" "$ace" generate
+    refuses "isn't the name of a Xenith file" "$ace" generate entity src/tables
+    says "Wrote src/entities.xen, with 1 of 1 tables" "$ace" generate entity
+    grep -q 'table: Table = "order_items"' src/entities.xen || fail "$(cat src/entities.xen)"
+    says "Wrote src/entities.xen" "$ace" generate entity
+    says "Wrote src/tables.xen" "$ace" generate entity src/tables.xen
+    echo '# mine' > src/entities.xen
+    refuses "stays as it is" "$ace" generate entity
+    [ "$(cat src/entities.xen)" = "# mine" ] || fail "a file of the user was written over"
+
     # A program can run them itself when it starts.
     printf 'migration = { path = "migration" }\n' >> xenith.toml
     printf 'grab { Database } from "xorm";\ngrab { Migrator } from "xorm/migration";\ngrab { migrations } from "migration";\n\nasync function main() -> i32 {\n    let db = await Database::connect("sqlite://new.db");\n    echo("ran {await Migrator::up(db, migrations(), None)}");\n    return 0;\n}\n' > src/main.xen
