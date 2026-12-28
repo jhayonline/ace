@@ -3,6 +3,12 @@
 The package manager for [Xenith](https://github.com/jhayonline/xenith), written in Xenith.
 
 ```sh
+brew install jhayonline/xenith/ace
+```
+
+The whole name matters: Homebrew has another program called `ace`.
+
+```sh
 ace new shop
 cd shop
 ace grab toml
@@ -74,7 +80,7 @@ version that is out can't change.
 
 ## Working on ace
 
-ace needs git and a Xenith newer than 0.8.10.
+ace needs git and Xenith 0.8.11 or newer.
 
 ```sh
 ./bootstrap.sh            # builds ace without an ace
