@@ -1,0 +1,12 @@
+grab { check_versions } from "versions_test";
+grab { check_manifest } from "manifest_test";
+grab { check_resolver } from "resolver_test";
+
+function main() -> i32 {
+    check_versions();
+    check_manifest();
+    check_resolver();
+
+    echo("all tests passed");
+    return 0;
+}

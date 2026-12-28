@@ -1,0 +1,8 @@
+[package]
+name = "ace_tests"
+version = "0.1.0"
+edition = "2028"
+
+[dependencies]
+ace = { path = ".." }
+toml = "0.1"

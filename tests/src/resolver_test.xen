@@ -1,0 +1,123 @@
+grab { join } from "std::text";
+grab { integer } from "std::random";
+grab { Need } from "ace/manifest";
+grab { Release, needs_of, solve, reason_of, picks_of } from "ace/resolver";
+grab { fits } from "ace/versions";
+grab { with_entry } from "ace/tools";
+grab { same } from "expect";
+
+function release(name: string, version: string, needs: map<string, string>) -> Release {
+    return Release {
+        name: name,
+        version: version,
+        git: "https://a.b/" + name,
+        listed: true,
+        commit: "",
+        needs: needs
+    };
+}
+
+function need(name: string, wanted: string) -> Need {
+    return Need {
+        name: name,
+        wanted: wanted,
+        by: "app"
+    };
+}
+
+function shown(needs: list<Need>, known: map<string, list<Release>>) -> string {
+    let answer = solve(needs, known);
+    if (reason_of(answer) != "") return reason_of(answer);
+
+    let mut parts: list<string> = [];
+    for (name, picked in picks_of(answer)) parts = append(parts, name + " " + picked.version);
+
+    return join(parts, ", ");
+}
+
+export function check_resolver() -> null {
+    let known = {
+        "words": [release("words", "2.0.0", {}), release("words", "1.1.0", {}), release("words", "1.0.0", {})],
+        "page": [release("page", "1.0.0", { "words": "1.0" })],
+        "left": [release("left", "1.1.0", { "words": "2.0" }), release("left", "1.0.0", { "words": "1.0" })],
+        "ring": [release("ring", "1.0.0", { "back": "1" })],
+        "back": [release("back", "1.0.0", { "ring": "1" })]
+    };
+
+    same("newest", shown([need("words", "")], known), "words 2.0.0");
+    same("newest that fits", shown([need("page", "1")], known), "page 1.0.0, words 1.1.0");
+    same("older for the others", shown([need("left", "1"), need("page", "1")], known), "left 1.0.0, page 1.0.0, words 1.1.0");
+    same("a ring", shown([need("ring", "")], known), "ring 1.0.0, back 1.0.0");
+    same("none", shown([need("words", "3")], known), "no version of `words` fits: app needs 3, and there is 2.0.0, 1.1.0, 1.0.0");
+    same("conflict", shown([need("page", "1"), need("left", "1.1")], known), "no version of `words` fits everyone:\n  page 1.0.0 needs 1.0\n  left 1.1.0 needs 2.0");
+
+    check_hard();
+    for (round in range(0, 400)) check_random(round);
+}
+
+# Twenty packages with twenty versions each, and a conflict that none of them can solve. Trying
+# all combinations would never end.
+function check_hard() -> null {
+    let mut known = {
+        "x": [release("x", "1.0.0", { "z": "1" })],
+        "y": [release("y", "1.0.0", { "z": "2" })],
+        "z": [release("z", "2.0.0", {}), release("z", "1.0.0", {})]
+    };
+    let mut needs = [need("x", "")];
+    for (i in range(0, 20)) {
+        let mut releases: list<Release> = [];
+        for (j in range(0, 20)) releases = append(releases, release("p{i}", "1.{j}.0", {}));
+        known["p{i}"] = releases;
+        needs = append(needs, need("p{i}", "1"));
+    }
+
+    same("hard", shown(append(needs, need("y", "")), known), "no version of `z` fits everyone:\n  x 1.0.0 needs 1\n  y 1.0.0 needs 2");
+}
+
+# One of so many numbers, the first of which is 1.
+function any_of(count: i64) -> i64 {
+    return integer(1i64, count);
+}
+
+# --- Random cases, against a search that tries everything ---
+
+const NAMES: list<string> = ["a", "b", "c", "d"];
+
+function check_random(round: i32) -> null {
+    let mut known: map<string, list<Release>> = {};
+    for (name in NAMES) {
+        let mut releases: list<Release> = [];
+        for (major in [3, 2, 1]) {
+            let mut needs: map<string, string> = {};
+            for (other in NAMES) if (other != name && any_of(3i64) == 1i64) needs[other] = "{any_of(3i64)}";
+            releases = append(releases, release(name, "{major}.0.0", needs));
+        }
+        known[name] = releases;
+    }
+    let wanted = [need("a", ""), need("b", "{any_of(3i64)}")];
+
+    let answer = solve(wanted, known);
+    let found = reason_of(answer) == "";
+    let none: map<string, Release> = {};
+    same("round {round}", "{found}", "{exists_any(0, none, wanted, known)}");
+    if (found) same("round {round} is right", "{is_right(picks_of(answer), wanted)}", "true");
+}
+
+# Tries every version of every package, and also leaving it out.
+function exists_any(place: i32, picks: map<string, Release>, wanted: list<Need>, known: map<string, list<Release>>) -> bool {
+    if (place == len(NAMES)) return is_right(picks, wanted);
+    if (exists_any(place + 1, picks, wanted, known)) return true;
+
+    let name = NAMES[place];
+    for (candidate in known[name]) if (exists_any(place + 1, with_entry(picks, name, candidate), wanted, known)) return true;
+
+    return false;
+}
+
+function is_right(picks: map<string, Release>, wanted: list<Need>) -> bool {
+    let mut needs = wanted;
+    for (name, picked in picks) needs = needs + needs_of(picked);
+    for (each in needs) if (!contains(picks, each.name) || !fits(each.wanted, picks[each.name].version)) return false;
+
+    return true;
+}

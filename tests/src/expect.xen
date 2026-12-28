@@ -1,0 +1,11 @@
+export function same(what: string, found: string, wanted: string) -> null {
+    if (found != wanted) panic("{what}\n  wanted: {wanted}\n  found:  {found}");
+}
+
+export function is_true(what: string, found: bool) -> null {
+    same(what, "{found}", "true");
+}
+
+export function is_false(what: string, found: bool) -> null {
+    same(what, "{found}", "false");
+}

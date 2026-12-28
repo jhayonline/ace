@@ -1,0 +1,69 @@
+grab { parse_manifest, with_dependency, without_dependency, address, public_address, is_name } from "ace/manifest";
+grab { is_true, is_false, same } from "expect";
+
+const HEAD: string = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\n";
+
+function problem_of(text: string) -> string {
+    try {
+        parse_manifest(HEAD + text, "x");
+    } catch (error) {
+        return error.message;
+    }
+
+    return "";
+}
+
+function address_problem(text: string) -> string {
+    try {
+        return address(text);
+    } catch (error) {
+        return "refused";
+    }
+}
+
+export function check_manifest() -> null {
+    let manifest = parse_manifest(HEAD + "[dependencies]\norm = \"1.2\"\nweb = {{ git = \"github.com/ama/web\" }}\nnear = {{ path = \"../near\" }}\n", "x");
+    let mut shown = manifest.name + manifest.version;
+    for (need in manifest.needs) shown = shown + " {need.name}({need.wanted})({need.git})({need.path})";
+    same("needs", shown, "shop0.1.0 orm(1.2)()() web()(https://github.com/ama/web)() near()()(../near)");
+
+    check_problems();
+    check_addresses();
+    check_changes();
+}
+
+function check_problems() -> null {
+    same("a wrong range", problem_of("[dependencies]\norm = \"^1\""), "x: `^1` isn't a version for `orm`: write it like 1.2 or =1.2.3");
+    same("a wrong key", problem_of("[dependencies]\norm = {{ gti = \"a.b/c\" }}"), "x: `orm` can't have `gti`; it takes `version`, `git` or `path`");
+    same("a wrong name", problem_of("[dependencies]\n\"../up\" = \"1\""), "x: `../up` can't be the name of a package: use a to z, digits and _");
+    same("two sources", problem_of("[dependencies]\norm = {{ git = \"a.b/c\", path = \"d\" }}"), "x: `orm` can't have both `path` and `git`");
+    same("nothing", problem_of("[dependencies]\norm = {{}}"), "x: `orm` needs a version");
+    same("nothing wrong", problem_of(""), "");
+
+    for (name in ["a", "orm", "a1_b"]) is_true(name, is_name(name));
+    for (name in ["", "A", "1a", "_a", "a-b", "a/b", "..", "a b"]) is_false("name " + name, is_name(name));
+}
+
+function check_addresses() -> null {
+    same("short", address("github.com/ama/shop"), "https://github.com/ama/shop");
+    same("with .git", address("https://github.com/ama/shop.git"), "https://github.com/ama/shop");
+    same("with /", address("github.com/ama/shop/"), "https://github.com/ama/shop");
+    same("another host", address("https://code.example/ama/shop.git"), "https://code.example/ama/shop.git");
+    same("with a key", address("git@github.com:ama/shop.git"), "ssh://git@github.com/ama/shop");
+    same("public", public_address("git@github.com:ama/shop.git"), "https://github.com/ama/shop");
+    for (text in ["--upload-pack=x", "ext::sh", "file:///x", "http://a.b/c", "shop", "", "-a.b/c"]) same("address " + text, address_problem(text), "refused");
+}
+
+function check_changes() -> null {
+    let text = HEAD + "\n[dependencies] # mine\n# the database\norm = \"1.0\" # keep\nweb = \"2\"\n\n[other]\norm = 1\n";
+    let start = HEAD + "\n[dependencies] # mine\n# the database\n";
+    let end = "\n[other]\norm = 1\n";
+
+    same("replace", with_dependency(text, "orm", "\"2.0\""), start + "orm = \"2.0\"\nweb = \"2\"\n" + end);
+    same("add", with_dependency(text, "toml", "\"0.1\""), start + "orm = \"1.0\" # keep\nweb = \"2\"\ntoml = \"0.1\"\n" + end);
+    same("remove", without_dependency(text, "orm"), start + "web = \"2\"\n" + end);
+    same("remove nothing", without_dependency(text, "toml"), text);
+    same("first", with_dependency(HEAD, "orm", "\"1\""), HEAD + "\n[dependencies]\norm = \"1\"\n");
+    same("no last line end", with_dependency("[dependencies]\na = \"1\"", "b", "\"2\""), "[dependencies]\na = \"1\"\nb = \"2\"\n");
+    same("empty table", with_dependency("[dependencies]\n", "b", "\"2\""), "[dependencies]\nb = \"2\"\n");
+}

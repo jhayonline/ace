@@ -1,0 +1,56 @@
+grab { parse_version, compare, fits, is_range, is_version, range_of, Version } from "ace/versions";
+grab { is_true, is_false, same } from "expect";
+
+function version(text: string) -> Version {
+    return match parse_version(text) {
+        Some(found) => found
+        None => Version {
+            major: -1i64,
+            minor: 0i64,
+            patch: 0i64
+        }
+    };
+}
+
+export function check_versions() -> null {
+    for (text in ["1.2.3", "0.0.1", "10.20.30", "1.0.0-beta", "1.0.0-rc.1", "1.0.0-x-y"]) is_true(text, is_version(text));
+    for (text in ["", "1", "1.2", "1.2.3.4", "01.2.3", "1.2.x", "v1.2.3", "1.2.3-", "1.2.3-a/b", "1..3", "1.2.-3", "1.2.9999999999", "1.2.3 "]) {
+        is_false("version " + text, is_version(text));
+    }
+    for (text in ["1", "1.2", "1.2.3", "0", "=1.2.3", "=1.0.0-beta"]) is_true("range " + text, is_range(text));
+    for (text in ["", "^1", "1.x", "=1.2", "*", ">=1", "1.2.3.4", "1.2.3-beta"]) is_false("range " + text, is_range(text));
+
+    # Each one is newer than the one before it.
+    let order = [
+        "0.1.0", "0.1.1", "0.2.0", "1.0.0-1", "1.0.0-2", "1.0.0-10", "1.0.0-alpha", "1.0.0-alpha.1",
+        "1.0.0-beta", "1.0.0-rc.1", "1.0.0", "1.0.10", "1.2.0", "1.10.0", "2.0.0"
+    ];
+    for (i in range(0, len(order))) {
+        for (j in range(0, len(order))) {
+            let found = compare(version(order[i]), version(order[j]));
+            let wanted = i == j ? 0 : i > j ? 1 : -1;
+            same("compare " + order[i] + " " + order[j], "{found}", "{wanted}");
+        }
+    }
+
+    check_ranges();
+    same("range of 1.4.2", range_of("1.4.2"), "1.4");
+    same("range of 0.3.9", range_of("0.3.9"), "0.3");
+    same("range of 1.0.0-beta", range_of("1.0.0-beta"), "=1.0.0-beta");
+}
+
+function check_ranges() -> null {
+    let inside = [
+        ("1", "1.0.0"), ("1", "1.9.9"), ("1.2", "1.2.0"), ("1.2", "1.3.0"), ("1.2.3", "1.2.3"), ("1.2.3", "1.10.0"),
+        ("0", "0.9.0"), ("0.2", "0.2.7"), ("0.2.3", "0.2.4"), ("0.0", "0.0.9"), ("0.0.3", "0.0.3"),
+        ("=1.2.3", "1.2.3"), ("=1.0.0-beta", "1.0.0-beta"), ("", "7.0.0")
+    ];
+    for (pair in inside) is_true(pair[0] + " takes " + pair[1], fits(pair[0], pair[1]));
+
+    let outside = [
+        ("1", "2.0.0"), ("1", "0.9.0"), ("1.2", "1.1.9"), ("1.2", "2.0.0"), ("1.2.3", "1.2.2"), ("0", "1.0.0"),
+        ("0.2", "0.3.0"), ("0.2.3", "0.2.2"), ("0.0", "0.1.0"), ("0.0.3", "0.0.4"), ("=1.2.3", "1.2.4"),
+        ("1.0", "1.1.0-beta"), ("", "1.0.0-beta"), ("1", "nonsense")
+    ];
+    for (pair in outside) is_false(pair[0] + " takes " + pair[1], fits(pair[0], pair[1]));
+}
