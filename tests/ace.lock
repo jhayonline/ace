@@ -1,0 +1,12 @@
+# Written by ace. Keep it in git, so that everyone gets the same packages.
+version = 1
+
+[[packages]]
+name = "toml"
+version = "0.1.0"
+git = "https://github.com/jhayonline/toml"
+listed = true
+commit = "a288150efd1b9cc0c1616f8e46c87b2a95e7c023"
+fingerprint = "f7dff30ca39914aa2293fe1777df523fa3c07150f08427948b97542e6048cb5b"
+
+[packages.needs]
