@@ -8,5 +8,5 @@ if [ ! -e .ace/packages/toml ]; then
     git clone --quiet --depth 1 https://github.com/jhayonline/toml .ace/packages/toml
 fi
 
-"${ACE_XENITH:-xenith}" build --release
-echo "ace is at $PWD/target/host/release/ace"
+"${ACE_XENITH:-xenith}" build
+echo "ace is at $PWD/target/host/debug/$(basename "$PWD")"
