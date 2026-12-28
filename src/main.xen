@@ -13,7 +13,7 @@ grab { migrate } from "migrate";
 grab { generate } from "generate";
 grab { fail, note, part, setting, output_of, read_file, write_file } from "tools";
 
-const VERSION: string = "0.1.0";
+const VERSION: string = "0.2.0";
 
 const HELP: string = "ace gets packages for Xenith projects
 
