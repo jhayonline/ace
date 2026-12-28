@@ -1,0 +1,137 @@
+grab { exists, is_dir, read_bytes, write_bytes } from "std::fs";
+grab { sha256 } from "std::crypto";
+grab { join, slice, trim } from "std::text";
+grab { Release } from "resolver";
+grab { repository_with, unpack } from "git";
+grab { read_manifest } from "manifest";
+grab { fail, home, hex, names_in, make_folder, read_file, write_file, remove_tree, part_of, put_in_place } from "tools";
+
+# Folders of a package that aren't part of it.
+const LEFT_OUT: list<string> = [".ace", ".git", "target"];
+
+# The files in a folder and those inside it, as paths from there.
+function files_in(folder: string, inside: string) -> list<string> {
+    let mut files: list<string> = [];
+    for (name in names_in(folder + inside)) {
+        let path = inside + "/" + name;
+        if (inside == "" && contains(LEFT_OUT, name)) skip;
+        if (is_dir(folder + path)) {
+            files = files + files_in(folder, path);
+        } else {
+            files = append(files, path);
+        }
+    }
+
+    return files;
+}
+
+function data_of(path: string) -> bytes {
+    return match read_bytes(path) {
+        Pass(data) => data
+        Fail(error) => unread(path)
+    };
+}
+
+function unread(path: string) -> bytes {
+    fail("can't read {path}");
+
+    return bytes("");
+}
+
+# A SHA-256 of all files with their names, which changes when anything in them does.
+export function fingerprint(folder: string) -> string {
+    let mut lines: list<string> = [];
+    for (path in files_in(folder, "")) {
+        let content = hex(sha256(data_of(folder + path)));
+        lines = append(lines, "{content} {len(path)} {path}");
+    }
+
+    return hex(sha256(bytes(join(lines, "\n"))));
+}
+
+# The files of a release in `~/.ace/packages`, fetched if they aren't there, and its
+# fingerprint. If the release has one already, it has to be the same.
+export function fetch(release: Release) -> tuple<string, string> {
+    let folder = home() + "/packages/" + release.name + "-" + release.version + "-" + slice(release.commit, 0, 12);
+    if (!exists(folder)) {
+        make_folder(home() + "/packages");
+        let part = part_of(folder);
+        try {
+            unpack(repository_with(release.git, release.commit), release.commit, part);
+            check_package(part, release);
+        } catch (error) {
+            remove_tree(part);
+            panic(error.message);
+        }
+        put_in_place(part, folder);
+    }
+
+    let found = fingerprint(folder);
+    if (release.fingerprint != "" && found != release.fingerprint) {
+        remove_tree(folder);
+        fail("the files of `{release.name}` {release.version} aren't the ones that were published, so ace doesn't use them\n  expected: {release.fingerprint}\n  found:    {found}");
+    }
+
+    return (folder, found);
+}
+
+function check_package(folder: string, release: Release) -> null {
+    if (!exists(folder + "/xenith.toml")) fail("{release.git} isn't a Xenith package: it has no xenith.toml");
+
+    let manifest = read_manifest(folder);
+    if (manifest.name != release.name) fail("{release.git} is the package `{manifest.name}`, and not `{release.name}`");
+    for (need in manifest.needs) {
+        if (need.path != "") fail("`{release.name}` needs `{need.name}` from a folder, which only its author has");
+    }
+}
+
+# Copies packages into `.ace` of a project, and removes those that it doesn't need any more.
+export function install(project: string, releases: list<Release>) -> null {
+    let packages = project + "/.ace/packages";
+    let marks = project + "/.ace/fingerprints";
+    let mut wanted: list<string> = [];
+
+    if (len(releases) > 0 && !exists(marks)) {
+        make_folder(packages);
+        make_folder(marks);
+        # Git leaves the folder out, whatever the project says.
+        write_file(project + "/.ace/.gitignore", "*\n");
+    }
+
+    for (release in releases) {
+        wanted = append(wanted, release.name);
+        let place = packages + "/" + release.name;
+        let mark = marks + "/" + release.name;
+        if (exists(place) && exists(mark) && trim(read_file(mark)) == release.fingerprint) skip;
+
+        let fetched = fetch(release);
+        remove_tree(mark);
+        remove_tree(place);
+        copy(fetched[0], place);
+        write_file(mark, release.fingerprint + "\n");
+    }
+
+    for (name in names_in(packages)) {
+        if (contains(wanted, name)) skip;
+        remove_tree(packages + "/" + name);
+        remove_tree(marks + "/" + name);
+    }
+}
+
+function copy(from_folder: string, to_folder: string) -> null {
+    make_folder(to_folder);
+    for (path in files_in(from_folder, "")) {
+        make_folder(parent(to_folder + path));
+        match write_bytes(to_folder + path, data_of(from_folder + path)) {
+            Pass(done) => done
+            Fail(error) => fail("can't write {to_folder}{path}: {error.message}")
+        }
+    }
+}
+
+function parent(path: string) -> string {
+    let mut place = len(path) - 1;
+    while (place > 0 && slice(path, place, place + 1) != "/") place -= 1;
+
+    return slice(path, 0, place);
+}
