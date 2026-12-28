@@ -1,0 +1,146 @@
+grab { exists } from "std::fs";
+grab { set } from "std::env";
+grab { sha256 } from "std::crypto";
+grab { split, slice, starts_with, trim, index_of } from "std::text";
+grab { fail, note, output_of, works, home, make_folder, hex, remove_tree, part_of, put_in_place } from "tools";
+
+# Repositories are kept without a working copy in `~/.ace/git`, so everything that was fetched
+# once is there without a network.
+
+# A commit that a repository has a name for.
+export struct Tag {
+    name: string,
+    commit: string
+}
+
+# Git asks for passwords on the terminal, where nobody would see the question.
+export function prepare_git() -> null {
+    set("GIT_TERMINAL_PROMPT", "0");
+    set("LC_ALL", "C");
+}
+
+# Nothing in a repository may run a program here, and files come out as they went in.
+function git(arguments: list<string>) -> string {
+    return output_of("git", SAFE + arguments);
+}
+
+const SAFE: list<string> = [
+    "-c", "core.hooksPath=/dev/null",
+    "-c", "core.autocrlf=false",
+    "-c", "core.attributesFile=/dev/null",
+    "-c", "protocol.ext.allow=never"
+];
+
+function folder_of(address: string) -> string {
+    let parts = split(address, "/");
+    let short = hex(sha256(bytes(address)));
+
+    return home() + "/git/" + parts[len(parts) - 1] + "-" + slice(short, 0, 12);
+}
+
+# The repository at this address, as new as possible. Without a network, what is there will do.
+export function fetch_repository(address: string) -> string {
+    let folder = folder_of(address);
+    if (exists(folder + "/HEAD")) {
+        try {
+            git(["--git-dir=" + folder, "fetch", "--quiet", "--prune", "--force", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]);
+        } catch (error) {
+            note("note: can't reach {address}, so this uses what was fetched before");
+        }
+
+        return folder;
+    }
+
+    make_folder(home() + "/git");
+    let part = part_of(folder);
+    try {
+        git(["clone", "--quiet", "--bare", "--", address, part]);
+    } catch (error) {
+        remove_tree(part);
+        fail("can't fetch {address}: " + last_line(error.message));
+    }
+    put_in_place(part, folder);
+
+    return folder;
+}
+
+function last_line(text: string) -> string {
+    let lines = split(trim(text), "\n");
+
+    return lines[len(lines) - 1];
+}
+
+# The repository, which is only fetched if this commit isn't there yet.
+export function repository_with(address: string, commit: string) -> string {
+    let folder = folder_of(address);
+    if (has_commit(folder, commit)) return folder;
+
+    let fetched = fetch_repository(address);
+    if (!has_commit(fetched, commit)) fail("{address} doesn't have the commit {commit} any more");
+
+    return fetched;
+}
+
+function has_commit(folder: string, commit: string) -> bool {
+    return exists(folder + "/HEAD") && works("git", ["--git-dir=" + folder, "cat-file", "-e", commit + "^{{commit}}"]);
+}
+
+export function is_commit(text: string) -> bool {
+    let data = bytes(text);
+    if (len(data) != 40 && len(data) != 64) return false;
+    for (i in range(0, len(data))) if (!(data[i] >= 48 && data[i] <= 57) && !(data[i] >= 97 && data[i] <= 102)) return false;
+
+    return true;
+}
+
+export function tags_of(folder: string) -> list<Tag> {
+    # The second commit is there if the tag has a message of its own.
+    let format = "--format=%(refname:strip=2) %(objectname) %(*objectname)";
+    let mut tags: list<Tag> = [];
+    for (line in split(git(["--git-dir=" + folder, "for-each-ref", format, "refs/tags"]), "\n")) {
+        let words = split(trim(line), " ");
+        if (len(words) > 1) {
+            tags = append(tags, Tag {
+                name: words[0],
+                commit: words[len(words) - 1]
+            });
+        }
+    }
+
+    return tags;
+}
+
+export function head_of(folder: string) -> string {
+    return trim(git(["--git-dir=" + folder, "rev-parse", "HEAD^{{commit}}"]));
+}
+
+export function file_at(folder: string, commit: string, path: string) -> string {
+    return git(["--git-dir=" + folder, "show", commit + ":" + path]);
+}
+
+# Puts the files of a commit into a new folder.
+export function unpack(repository: string, commit: string, folder: string) -> null {
+    for (line in split(git(["--git-dir=" + repository, "ls-tree", "-r", commit]), "\n")) {
+        if (starts_with(line, "120000") || starts_with(line, "160000")) {
+            fail("a package can't have links or other repositories in it: " + after_tab(line));
+        }
+    }
+
+    make_folder(folder);
+    let archive = folder + ".tar";
+    git(["--git-dir=" + repository, "archive", "--format=tar", "--output=" + archive, commit]);
+    output_of("tar", ["-xf", archive, "-C", folder]);
+    remove_tree(archive);
+}
+
+function after_tab(line: string) -> string {
+    return match index_of(line, "\t") {
+        Some(place) => slice(line, place + 1, len(line))
+        None => line
+    };
+}
+
+# Runs git in a working copy, with the settings of the user.
+export function git_in(folder: string, arguments: list<string>) -> string {
+    return output_of("git", ["-C", folder] + arguments);
+}
