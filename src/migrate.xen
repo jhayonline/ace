@@ -1,0 +1,175 @@
+grab { Need, read_manifest } from "manifest";
+grab { sync_all } from "sync";
+grab { fail, note, names_in, read_file, write_file, make_folder, output_of } from "tools";
+grab { exists, is_file } from "std::fs";
+grab { become } from "std::process";
+grab { DateTime } from "std::time";
+grab { ends_with, join, slice, split, starts_with, upper } from "std::text";
+
+# Migrations of xorm: changes to the tables of a database. They are a project of their own in
+# the folder `migration`, which this makes and keeps up to date.
+
+const COMMANDS: list<string> = ["up", "down", "status", "fresh", "refresh", "reset"];
+
+export function migrate(folder: string, words: list<string>, compiler: string) -> null {
+    let root = project_of(folder);
+    let command = len(words) > 0 ? words[0] : "up";
+    if (command == "generate") {
+        if (len(words) != 2) fail("say what the migration does, as in `ace migrate generate create_products`");
+        return generate(root, words[1]);
+    }
+
+    if (!contains(COMMANDS, command)) fail("there is no `ace migrate {command}`: use generate, up, down, status, fresh, refresh or reset");
+    if (len(words) > 2 || (len(words) == 2 && command != "up" && command != "down")) fail("`ace migrate {command}` takes no more words");
+    if (!is_file(root + "/migration/xenith.toml")) fail("this project has no migrations: `ace migrate generate create_products` makes the first one");
+
+    write_list(root);
+    sync_all(root);
+    sync_all(root + "/migration");
+    output_of("sh", ["-c", "cd \"$1\" && exec \"$2\" build", "sh", root + "/migration", compiler]);
+
+    # In the folder of the project, so that `sqlite://shop.db` is the file that the project uses.
+    let program = root + "/migration/target/host/debug/migration";
+    let rest = len(words) > 0 ? words : [command];
+    let error = become("sh", ["-c", "cd \"$1\" && shift && exec \"$@\"", "sh", root, program] + rest);
+    fail("can't start the migrations: {error.message}");
+}
+
+# The user may be in the folder `migration`, which is a project too.
+function project_of(folder: string) -> string {
+    if (!ends_with(folder, "/migration")) return folder;
+
+    let above = slice(folder, 0, len(folder) - len("/migration"));
+
+    return is_file(above + "/xenith.toml") ? above : folder;
+}
+
+# --- Making files ---
+
+function generate(root: string, name: string) -> null {
+    check_name(name);
+    let folder = root + "/migration";
+    if (!exists(folder + "/xenith.toml")) start(root, folder);
+
+    let module = "m{stamp()}_{name}";
+    write_file("{folder}/src/{module}.xen", source_for(name));
+    write_list(root);
+    note("Made migration/src/{module}.xen. Run it with: ace migrate up");
+}
+
+function check_name(name: string) -> null {
+    let letters = "abcdefghijklmnopqrstuvwxyz0123456789_";
+    for (i in range(0, len(name))) {
+        if (!contains(letters, slice(name, i, i + 1))) fail("`{name}` can't be the name of a migration: use a to z, digits and _");
+    }
+    if (name == "") fail("a migration needs a name, as in `ace migrate generate create_products`");
+}
+
+# The time in UTC, as `20260115_093000`.
+function stamp() -> string {
+    let text = DateTime::now().to_text();
+    let date = join(split(slice(text, 0, 10), "-"), "");
+    let time = join(split(slice(text, 11, 19), ":"), "");
+
+    return "{date}_{time}";
+}
+
+function start(root: string, folder: string) -> null {
+    let source = xorm_for(root);
+    make_folder(folder + "/src");
+    write_file(folder + "/.gitignore", "target/\n.ace/\n");
+    write_file(folder + "/xenith.toml", "[package]\nname = \"migration\"\nversion = \"0.1.0\"\nedition = \"2028\"\n\n[dependencies]\n# The one that the project uses, so that both have the same version.\nxorm = {{ path = {source} }}\n");
+    write_file(folder + "/src/main.xen", "grab {{ run_cli }} from \"xorm/migration\";\ngrab {{ migrations }} from \"lib\";\n\n# Started by `ace migrate`.\nasync function main() -> i32 {{\n    return await run_cli(migrations());\n}}\n");
+}
+
+# Where the project has xorm, as the folder `migration` sees it.
+function xorm_for(root: string) -> string {
+    for (need in read_manifest(root).needs) {
+        if (need.name == "xorm") return serialize(place_of(need));
+    }
+
+    fail("this project doesn't use xorm yet: run `ace grab xorm` first");
+    return "";
+}
+
+function place_of(need: Need) -> string {
+    if (need.path == "") return "../.ace/packages/xorm";
+
+    return starts_with(need.path, "/") || starts_with(need.path, "~/") ? need.path : "../" + need.path;
+}
+
+# `lib.xen` has every migration in the folder, in the order of their names.
+function write_list(root: string) -> null {
+    let folder = root + "/migration/src";
+    let mut imports: list<string> = [];
+    let mut entries: list<string> = [];
+    for (file in names_in(folder)) {
+        if (!starts_with(file, "m") || !ends_with(file, ".xen") || file == "main.xen") skip;
+
+        let name = slice(file, 0, len(file) - 4);
+        imports = append(imports, "grab * as {name} from \"{name}\";\n");
+        entries = append(entries, "        Migration {{\n            name: \"{name}\",\n            up: {name}.up,\n            down: {name}.down\n        }}");
+    }
+
+    let listed = len(entries) == 0 ? "[]" : "[\n" + join(entries, ",\n") + "\n    ]";
+    let text = "# Written by ace from the files in this folder.\n\ngrab {{ Migration }} from \"xorm/migration\";\n" + join(imports, "")
+        + "\nexport function migrations() -> list<Migration> {{\n    return " + listed + ";\n}}\n";
+    let place = folder + "/lib.xen";
+    if (!exists(place) || read_file(place) != text) write_file(place, text);
+}
+
+# --- What a new migration has in it ---
+
+# `create_order_items` starts with a table, and any other name with an empty migration.
+function source_for(name: string) -> string {
+    let mut table = starts_with(name, "create_") ? slice(name, 7, len(name)) : "";
+    if (ends_with(table, "_table")) table = slice(table, 0, len(table) - 6);
+    let kind = in_camel_case(table);
+
+    if (kind == "") {
+        return "grab {{ SchemaManager }} from \"xorm/migration\";
+
+export async function up(m: SchemaManager) -> null {{
+    panic(\"write what this migration changes\");
+}}
+
+export async function down(m: SchemaManager) -> null {{
+    panic(\"write how to take it back\");
+}}
+";
+    }
+
+    return "grab {{ SchemaManager, Table, ColumnDef, Expr }} from \"xorm/migration\";
+
+enum {kind} {{
+    Table,
+    Id,
+    CreatedAt
+}}
+
+export async function up(m: SchemaManager) -> null {{
+    await m.create_table(
+        Table::create()
+            .table({kind}::Table)
+            .if_not_exists()
+            .col(ColumnDef::new({kind}::Id).big_integer().not_null().auto_increment().primary_key())
+            .col(ColumnDef::new({kind}::CreatedAt).timestamp_with_time_zone().not_null().default(Expr::current_timestamp()))
+    );
+}}
+
+export async function down(m: SchemaManager) -> null {{
+    await m.drop_table(Table::drop().table({kind}::Table));
+}}
+";
+}
+
+# `order_items` is `OrderItems`, or nothing if a type can't have the name.
+function in_camel_case(name: string) -> string {
+    let mut found = "";
+    for (word in split(name, "_")) {
+        if (word != "") found = found + upper(slice(word, 0, 1)) + slice(word, 1, len(word));
+    }
+    let first = slice(found, 0, len(found) > 0 ? 1 : 0);
+
+    return contains("0123456789", first) || found == "Table" ? "" : found;
+}

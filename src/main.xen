@@ -9,6 +9,7 @@ grab { tagged_releases } from "registry";
 grab { is_range, range_of } from "versions";
 grab { prepare_git } from "git";
 grab { publish } from "publish";
+grab { migrate } from "migrate";
 grab { fail, note, part, setting, output_of, read_file, write_file } from "tools";
 
 const VERSION: string = "0.1.0";
@@ -22,6 +23,9 @@ const HELP: string = "ace gets packages for Xenith projects
   ace run [words]       get what is missing, then run the project
   ace build, ace check  the same, then build or only check it
   ace test              run the project in `tests`
+  ace migrate           bring the tables up to date, with xorm
+  ace migrate generate <name>   start a migration
+  ace migrate down, status, fresh   take one back, list them, start again
   ace publish           put this package on the list
   ace --version         say the version of ace";
 
@@ -158,6 +162,8 @@ function follow(command: string, words: list<string>) -> null {
     if (command == "drop") return drop_packages(words);
     if (command == "update") return update_packages(words);
     if (command == "run" || command == "build" || command == "check") return compile(command, words);
+
+    if (command == "migrate") return migrate(find_project(), words, xenith());
 
     if (command == "new") {
         if (len(words) != 1) fail("say the name of the project, as in `ace new shop`");
