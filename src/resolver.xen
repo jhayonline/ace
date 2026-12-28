@@ -1,0 +1,175 @@
+grab { join, split } from "std::text";
+grab { Need } from "manifest";
+grab { fits } from "versions";
+grab { with_entry } from "tools";
+
+# One version of a package, and what it takes to get it.
+export struct Release {
+    name: string,
+    version: string,
+    git: string,
+    # Whether it comes from the list of packages, and not from a repository that was named.
+    listed: bool = false,
+    commit: string,
+    # Of its files. It is only known for listed releases and for those that were fetched.
+    fingerprint: string = "",
+    # What it needs: a range of versions, and maybe a repository after a space.
+    needs: map<string, string> = {}
+}
+
+# Why there is no answer.
+export struct Conflict {
+    reason: string,
+    # The packages that could solve it with another version.
+    between: list<string> = []
+}
+
+export enum Answer {
+    Solved(map<string, Release>),
+    Stuck(Conflict)
+}
+
+struct Search {
+    needs: list<Need>,
+    picks: map<string, Release>,
+    # Who asked for what was picked.
+    asked: map<string, Need>
+}
+
+export function needs_of(release: Release) -> list<Need> {
+    let mut needs: list<Need> = [];
+    for (name, text in release.needs) needs = append(needs, need_from(name, text, release.name + " " + release.version));
+
+    return needs;
+}
+
+function need_from(name: string, text: string, by: string) -> Need {
+    let parts = split(text, " ");
+
+    return Need {
+        name: name,
+        wanted: parts[0],
+        git: len(parts) > 1 ? parts[1] : "",
+        by: by
+    };
+}
+
+# A need as `needs` of a release has it.
+export function need_text(need: Need) -> string {
+    return need.git == "" ? need.wanted : need.wanted + " " + need.git;
+}
+
+function describe(need: Need) -> string {
+    let version = need.wanted == "" ? "any version" : need.wanted;
+    let place = need.git == "" ? "" : " from " + need.git;
+
+    return "{need.by} needs {version}{place}";
+}
+
+function will_do(need: Need, release: Release) -> bool {
+    let same_place = need.git == "" ? release.listed : release.git == need.git;
+
+    return same_place && fits(need.wanted, release.version);
+}
+
+# Packages with the same name from different places aren't the same.
+export function key_of(name: string, git: string) -> string {
+    return git == "" ? name : name + " " + git;
+}
+
+# The package that asks for something, without its version.
+function asker(need: Need) -> string {
+    return split(need.by, " ")[0];
+}
+
+# One version for every package that is needed. `known` has the releases of each by its key,
+# the ones to prefer first. When two packages don't agree, it tries their older versions.
+export function solve(needs: list<Need>, known: map<string, list<Release>>) -> Answer {
+    return go_on(Search {
+        needs: needs,
+        picks: {},
+        asked: {}
+    }, 0, known);
+}
+
+# Why there is no answer, or nothing if there is one.
+export function reason_of(answer: Answer) -> string {
+    return conflict_of(answer).reason;
+}
+
+function conflict_of(answer: Answer) -> Conflict {
+    return match answer {
+        Solved(picks) => Conflict {
+            reason: ""
+        }
+        Stuck(conflict) => conflict
+    };
+}
+
+export function picks_of(answer: Answer) -> map<string, Release> {
+    return match answer {
+        Solved(picks) => picks
+        Stuck(conflict) => nothing()
+    };
+}
+
+function nothing() -> map<string, Release> {
+    let none: map<string, Release> = {};
+
+    return none;
+}
+
+function go_on(search: Search, place: i32, known: map<string, list<Release>>) -> Answer {
+    if (place >= len(search.needs)) return Solved(search.picks);
+
+    let need = search.needs[place];
+    if (need.path != "") return go_on(search, place + 1, known);
+    if (!contains(search.picks, need.name)) return choose(search, place, need, known);
+    if (will_do(need, search.picks[need.name])) return go_on(search, place + 1, known);
+
+    let first = describe(search.asked[need.name]);
+    let second = describe(need);
+    return Stuck(Conflict {
+        reason: "no version of `{need.name}` fits everyone:\n  {first}\n  {second}",
+        between: [need.name, asker(need)]
+    });
+}
+
+# Tries the releases of a package one after the other.
+function choose(search: Search, place: i32, need: Need, known: map<string, list<Release>>) -> Answer {
+    let releases = known[key_of(need.name, need.git)];
+    let mut reason = "";
+    let mut between = [asker(need)];
+    for (release in releases) {
+        if (!will_do(need, release)) skip;
+
+        let mut next = search;
+        next.needs = search.needs + needs_of(release);
+        # Copies, because the next version starts from what was there before.
+        next.picks = with_entry(search.picks, need.name, release);
+        next.asked = with_entry(search.asked, need.name, need);
+        let answer = go_on(next, place + 1, known);
+        let conflict = conflict_of(answer);
+        # Another version of this package wouldn't change a conflict that it has no part in.
+        if (conflict.reason == "" || !contains(conflict.between, need.name)) return answer;
+
+        # The newest version is the one that people expect, so its problem is the one to tell.
+        if (reason == "") reason = conflict.reason;
+        for (name in conflict.between) if (name != need.name && !contains(between, name)) between = append(between, name);
+    }
+
+    return Stuck(Conflict {
+        reason: reason == "" ? none_fits(need, releases) : reason,
+        between: between
+    });
+}
+
+function none_fits(need: Need, releases: list<Release>) -> string {
+    let mut names: list<string> = [];
+    for (release in releases) names = append(names, release.version);
+    let versions = join(names, ", ");
+    let there = versions == "" ? "it has no releases" : "there is {versions}";
+    let asked = describe(need);
+
+    return "no version of `{need.name}` fits: {asked}, and {there}";
+}
