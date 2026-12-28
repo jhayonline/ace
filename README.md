@@ -83,7 +83,7 @@ version that is out can't change.
 
 ## Working on ace
 
-ace needs git and Xenith 0.8.11 or newer.
+ace needs git and Xenith 0.8.12 or newer.
 
 ```sh
 ./bootstrap.sh            # builds ace without an ace
