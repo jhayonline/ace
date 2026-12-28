@@ -1,5 +1,5 @@
 grab { sync_all } from "sync";
-grab { xorm_for } from "xorm";
+grab { xorm_for } from "xorm_source";
 grab { fail, make_folder, output_of, write_file } from "tools";
 grab { become } from "std::process";
 grab { ends_with } from "std::text";
@@ -7,11 +7,12 @@ grab { ends_with } from "std::text";
 const MANIFEST: string = "[package]\nname = \"entities\"\nversion = \"0.1.0\"\nedition = \"2028\"\n\n[dependencies]\n";
 const PROGRAM: string = "grab {{ run_cli }} from \"xorm/generate\";\n\nasync function main() -> i32 {{\n    return await run_cli();\n}}\n";
 
-# `ace generate entity [file]` writes a struct for each table of the database. The program
+# `ace xorm entities [file]` writes a struct for each table of the database. The program
 # that does it is made with the xorm of the project, and stays in `.ace`.
-export function generate(root: string, words: list<string>, compiler: string) -> null {
-    if (len(words) == 0 || words[0] != "entity" || len(words) > 2) fail("say what to generate, as in `ace generate entity` or `ace generate entity src/tables.xen`");
-    if (len(words) == 2 && !ends_with(words[1], ".xen")) fail("`{words[1]}` isn't the name of a Xenith file, such as src/tables.xen");
+export function write_entities(root: string, words: list<string>, compiler: string) -> null {
+    if (len(words) > 1) fail("say one file at most, as in `ace xorm entities src/tables.xen`");
+    let place = len(words) == 1 ? words[0] : "src/entities.xen";
+    if (!ends_with(place, ".xen")) fail("`{place}` isn't the name of a Xenith file, such as src/tables.xen");
 
     let source = xorm_for(root, "../..");
     sync_all(root);
@@ -24,7 +25,6 @@ export function generate(root: string, words: list<string>, compiler: string) ->
 
     # In the folder of the project, where `.env` and the file of SQLite are.
     let program = folder + "/target/host/debug/entities";
-    let place = len(words) == 2 ? words[1] : "src/entities.xen";
     let error = become("sh", ["-c", "cd \"$1\" && exec \"$2\" \"$3\"", "sh", root, program, place]);
     fail("can't start the program that reads the tables: {error.message}");
 }

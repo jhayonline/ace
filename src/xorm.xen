@@ -1,20 +1,26 @@
-grab { Need, read_manifest } from "manifest";
+grab { migrate, new_migration } from "migrate";
+grab { write_entities } from "entities";
 grab { fail } from "tools";
-grab { starts_with } from "std::text";
+grab { is_file } from "std::fs";
+grab { ends_with, slice } from "std::text";
 
-# Where a project has xorm, for a program of its own in another folder. `up` leads from there
-# to the project.
-export function xorm_for(root: string, up: string) -> string {
-    for (need in read_manifest(root).needs) {
-        if (need.name == "xorm") return serialize(place_of(need, up));
-    }
+# The commands for a project that uses xorm.
+export function follow_xorm(folder: string, words: list<string>, compiler: string) -> null {
+    let root = project_of(folder);
+    let command = len(words) > 0 ? words[0] : "";
+    let rest = range(1, len(words)).map(fn(i: i32) -> string => words[i]);
+    if (command == "generate") return new_migration(root, rest);
+    if (command == "migrate") return migrate(root, rest, compiler);
+    if (command == "entities") return write_entities(root, rest, compiler);
 
-    fail("this project doesn't use xorm yet: run `ace grab xorm` first");
-    return "";
+    fail("say what to do, as in `ace xorm generate create_products`, `ace xorm migrate` or `ace xorm entities`");
 }
 
-function place_of(need: Need, up: string) -> string {
-    if (need.path == "") return up + "/.ace/packages/xorm";
+# The user may be in the folder `migration`, which is a project too.
+function project_of(folder: string) -> string {
+    if (!ends_with(folder, "/migration")) return folder;
 
-    return starts_with(need.path, "/") || starts_with(need.path, "~/") ? need.path : up + "/" + need.path;
+    let above = slice(folder, 0, len(folder) - len("/migration"));
+
+    return is_file(above + "/xenith.toml") ? above : folder;
 }

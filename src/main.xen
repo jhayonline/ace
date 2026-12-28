@@ -9,8 +9,7 @@ grab { tagged_releases } from "registry";
 grab { is_range, range_of } from "versions";
 grab { prepare_git } from "git";
 grab { publish } from "publish";
-grab { migrate } from "migrate";
-grab { generate } from "generate";
+grab { follow_xorm } from "xorm";
 grab { fail, note, part, setting, output_of, read_file, write_file } from "tools";
 
 const VERSION: string = "0.2.0";
@@ -24,12 +23,17 @@ const HELP: string = "ace gets packages for Xenith projects
   ace run [words]       get what is missing, then run the project
   ace build, ace check  the same, then build or only check it
   ace test              run the project in `tests`
-  ace migrate           bring the tables up to date, with xorm
-  ace migrate generate <name>   start a migration
-  ace migrate down, status, fresh   take one back, list them, start again
-  ace generate entity   write a struct for each table of the database
   ace publish           put this package on the list
-  ace --version         say the version of ace";
+  ace --version         say the version of ace
+
+With xorm, for databases:
+
+  ace xorm generate <name>   start a migration, as in create_products
+  ace xorm migrate           run those that haven't run yet
+  ace xorm migrate down      take the last one back
+  ace xorm migrate status    list them
+  ace xorm migrate fresh     drop every table, and run all of them
+  ace xorm entities          write a struct for each table of the database";
 
 # The compiler.
 function xenith() -> string {
@@ -165,8 +169,7 @@ function follow(command: string, words: list<string>) -> null {
     if (command == "update") return update_packages(words);
     if (command == "run" || command == "build" || command == "check") return compile(command, words);
 
-    if (command == "migrate") return migrate(find_project(), words, xenith());
-    if (command == "generate") return generate(find_project(), words, xenith());
+    if (command == "xorm") return follow_xorm(find_project(), words, xenith());
 
     if (command == "new") {
         if (len(words) != 1) fail("say the name of the project, as in `ace new shop`");

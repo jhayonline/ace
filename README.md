@@ -24,10 +24,16 @@ ace run
 | `ace run [words]` | Get what is missing, then run the project |
 | `ace build`, `ace check` | The same, then build or only check it |
 | `ace test` | Run the project in `tests` |
-| `ace migrate` | Bring the tables of a database up to date, with xorm |
-| `ace migrate generate create_products` | Start a migration |
-| `ace generate entity` | Write a struct for each table of a database |
 | `ace publish` | Put this package on the list |
+
+These are for projects that use [xorm](https://github.com/jhayonline/xorm):
+
+| Command | What it does |
+|---|---|
+| `ace xorm generate create_products` | Start a migration |
+| `ace xorm migrate` | Run the migrations that haven't run yet |
+| `ace xorm migrate down`, `status`, `fresh` | Take the last one back, list them, or start again |
+| `ace xorm entities` | Write a struct for each table of a database |
 
 ## Packages in a project
 
@@ -89,5 +95,5 @@ ace needs git and Xenith 0.8.12 or newer.
 ./bootstrap.sh            # builds ace without an ace
 ace test                  # the versions, the manifest and the resolver
 sh tests/commands.sh      # all commands, on a list of its own
-XORM=../xorm sh tests/commands.sh   # with `ace migrate` and `ace generate`, on a copy of xorm
+XORM=../xorm sh tests/commands.sh   # with `ace xorm`, on a copy of xorm
 ```

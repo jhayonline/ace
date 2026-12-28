@@ -192,45 +192,51 @@ says "tested!!" "$ace" test
 
 if [ -n "${XORM:-}" ]; then
     echo "- migrations"
-    git clone -q --bare "$XORM" "$root/xorm.git"
-    git -C "$root/xorm.git" tag v0.1.0
+    # What is committed now, and not the release with the same number.
+    git clone -q --bare --no-tags "$XORM" "$root/xorm.git"
+    xorm=$(sed -n 's/^version = "\(.*\)"/\1/p' "$XORM/xenith.toml")
+    git -C "$root/xorm.git" tag "v$xorm"
     project shop ''
-    refuses "doesn't use xorm yet" "$ace" migrate generate create_products
-    says "added    xorm 0.1.0" "$ace" grab "$root/xorm.git"
-    refuses "has no migrations" "$ace" migrate
-    refuses "use a to z" "$ace" migrate generate "Create Products"
-    says "Made migration/src/m" "$ace" migrate generate create_order_items
+    refuses "doesn't use xorm yet" "$ace" xorm generate create_products
+    says "added    xorm $xorm" "$ace" grab "$root/xorm.git"
+    refuses "has no migrations" "$ace" xorm migrate
+    refuses "use a to z" "$ace" xorm generate "Create Products"
+    says "Made migration/src/m" "$ace" xorm generate create_order_items
     echo 'export function cents(price: i64) -> i64 { return price * 100i64; }' > migration/src/money.xen
-    refuses "which database" "$ace" migrate up
+    refuses "which database" "$ace" xorm migrate up
     echo 'DATABASE_URL="sqlite://shop.db"' > .env
-    says "pending  m" "$ace" migrate status
-    says "Applied m" "$ace" migrate
+    says "pending  m" "$ace" xorm migrate status
+    says "Applied m" "$ace" xorm migrate
     [ -f shop.db ] || fail "the database isn't in the folder of the project"
-    says "Nothing to do" "$ace" migrate up
-    cd migration/src && says "applied  m" "$ace" migrate status && cd ../..
+    says "Nothing to do" "$ace" xorm migrate up
+    cd migration/src && says "applied  m" "$ace" xorm migrate status && cd ../..
 
-    "$ace" migrate generate add_note 2> /dev/null
-    refuses "write what this migration changes. Nothing of it was kept" "$ace" migrate up
+    "$ace" xorm generate add_note 2> /dev/null
+    refuses "write what this migration changes. Nothing of it was kept" "$ace" xorm migrate up
     rm migration/src/m*_add_note.xen
     first=$(ls migration/src/m*_create_order_items.xen)
     echo '# only a comment' >> "$first"
-    says "Nothing to do" "$ace" migrate up
+    says "Nothing to do" "$ace" xorm migrate up
     sed 's/\.if_not_exists()//' "$first" > changed && cp "$first" kept && cp changed "$first"
-    refuses "was changed after it ran" "$ace" migrate up
+    refuses "was changed after it ran" "$ace" xorm migrate up
     cp kept "$first"
-    says "Took back" "$ace" migrate down
-    refuses "isn't a number" "$ace" migrate up many
-    says "Applied" "$ace" migrate up 1
-    says "Dropped all tables" "$ace" migrate fresh
+    says "Took back" "$ace" xorm migrate down
+    refuses "isn't a number" "$ace" xorm migrate up many
+    says "Applied" "$ace" xorm migrate up 1
+    says "Dropped all tables" "$ace" xorm migrate fresh
 
-    refuses "say what to generate" "$ace" generate
-    refuses "isn't the name of a Xenith file" "$ace" generate entity src/tables
-    says "Wrote src/entities.xen, with 1 of 1 tables" "$ace" generate entity
+    refuses "say what to do" "$ace" xorm
+    refuses "say what to do" "$ace" xorm create_products
+    refuses "say what the migration does" "$ace" xorm generate
+    refuses "no command" "$ace" migrate
+    refuses "isn't the name of a Xenith file" "$ace" xorm entities src/tables
+    says "Wrote src/entities.xen, with 1 of 1 tables" "$ace" xorm entities
     grep -q 'table: Table = "order_items"' src/entities.xen || fail "$(cat src/entities.xen)"
-    says "Wrote src/entities.xen" "$ace" generate entity
-    says "Wrote src/tables.xen" "$ace" generate entity src/tables.xen
+    head -1 src/entities.xen | grep -q 'ace xorm entities' || fail "$(head -1 src/entities.xen)"
+    says "Wrote src/entities.xen" "$ace" xorm entities
+    says "Wrote src/tables.xen" "$ace" xorm entities src/tables.xen
     echo '# mine' > src/entities.xen
-    refuses "stays as it is" "$ace" generate entity
+    refuses "stays as it is" "$ace" xorm entities
     [ "$(cat src/entities.xen)" = "# mine" ] || fail "a file of the user was written over"
 
     # A program can run them itself when it starts.

@@ -1,4 +1,4 @@
-grab { xorm_for } from "xorm";
+grab { xorm_for } from "xorm_source";
 grab { sync_all } from "sync";
 grab { fail, note, names_in, read_file, write_file, make_folder, output_of } from "tools";
 grab { exists, is_file } from "std::fs";
@@ -11,17 +11,12 @@ grab { ends_with, join, slice, split, starts_with, upper } from "std::text";
 
 const COMMANDS: list<string> = ["up", "down", "status", "fresh", "refresh", "reset"];
 
-export function migrate(folder: string, words: list<string>, compiler: string) -> null {
-    let root = project_of(folder);
+# `ace xorm migrate [command] [steps]`.
+export function migrate(root: string, words: list<string>, compiler: string) -> null {
     let command = len(words) > 0 ? words[0] : "up";
-    if (command == "generate") {
-        if (len(words) != 2) fail("say what the migration does, as in `ace migrate generate create_products`");
-        return generate(root, words[1]);
-    }
-
-    if (!contains(COMMANDS, command)) fail("there is no `ace migrate {command}`: use generate, up, down, status, fresh, refresh or reset");
-    if (len(words) > 2 || (len(words) == 2 && command != "up" && command != "down")) fail("`ace migrate {command}` takes no more words");
-    if (!is_file(root + "/migration/xenith.toml")) fail("this project has no migrations: `ace migrate generate create_products` makes the first one");
+    if (!contains(COMMANDS, command)) fail("there is no `ace xorm migrate {command}`: use up, down, status, fresh, refresh or reset");
+    if (len(words) > 2 || (len(words) == 2 && command != "up" && command != "down")) fail("`ace xorm migrate {command}` takes no more words");
+    if (!is_file(root + "/migration/xenith.toml")) fail("this project has no migrations: `ace xorm generate create_products` makes the first one");
 
     write_list(root);
     sync_all(root);
@@ -35,18 +30,13 @@ export function migrate(folder: string, words: list<string>, compiler: string) -
     fail("can't start the migrations: {error.message}");
 }
 
-# The user may be in the folder `migration`, which is a project too.
-function project_of(folder: string) -> string {
-    if (!ends_with(folder, "/migration")) return folder;
-
-    let above = slice(folder, 0, len(folder) - len("/migration"));
-
-    return is_file(above + "/xenith.toml") ? above : folder;
-}
-
 # --- Making files ---
 
-function generate(root: string, name: string) -> null {
+# `ace xorm generate <name>` starts a migration.
+export function new_migration(root: string, words: list<string>) -> null {
+    if (len(words) != 1) fail("say what the migration does, as in `ace xorm generate create_products`");
+
+    let name = words[0];
     check_name(name);
     let folder = root + "/migration";
     if (!exists(folder + "/xenith.toml")) start(root, folder);
@@ -54,7 +44,7 @@ function generate(root: string, name: string) -> null {
     let module = "m{stamp()}_{name}";
     write_file("{folder}/src/{module}.xen", source_for(name));
     write_list(root);
-    note("Made migration/src/{module}.xen. Run it with: ace migrate up");
+    note("Made migration/src/{module}.xen. Run it with: ace xorm migrate");
 }
 
 function check_name(name: string) -> null {
@@ -62,7 +52,7 @@ function check_name(name: string) -> null {
     for (i in range(0, len(name))) {
         if (!contains(letters, slice(name, i, i + 1))) fail("`{name}` can't be the name of a migration: use a to z, digits and _");
     }
-    if (name == "") fail("a migration needs a name, as in `ace migrate generate create_products`");
+    if (name == "") fail("a migration needs a name, as in `ace xorm generate create_products`");
 }
 
 # The time in UTC, as `20260115_093000`.
@@ -79,7 +69,7 @@ function start(root: string, folder: string) -> null {
     make_folder(folder + "/src");
     write_file(folder + "/.gitignore", "target/\n.ace/\n");
     write_file(folder + "/xenith.toml", "[package]\nname = \"migration\"\nversion = \"0.1.0\"\nedition = \"2028\"\n\n[dependencies]\n# The one that the project uses, so that both have the same version.\nxorm = {{ path = {source} }}\n");
-    write_file(folder + "/src/main.xen", "grab {{ run_cli }} from \"xorm/migration\";\ngrab {{ migrations }} from \"lib\";\n\n# Started by `ace migrate`.\nasync function main() -> i32 {{\n    return await run_cli(migrations());\n}}\n");
+    write_file(folder + "/src/main.xen", "grab {{ run_cli }} from \"xorm/migration\";\ngrab {{ migrations }} from \"lib\";\n\n# Started by `ace xorm migrate`.\nasync function main() -> i32 {{\n    return await run_cli(migrations());\n}}\n");
 }
 
 # Whether a file is called like `m20260115_093000_create_products.xen`. Others are for code
