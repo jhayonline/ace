@@ -1,0 +1,148 @@
+grab { split, slice, starts_with, index_of, parse_i64 } from "std::text";
+
+# Versions such as `1.2.3`, and the ranges of them that a package can ask for.
+export struct Version {
+    major: i64,
+    minor: i64,
+    patch: i64,
+    # What comes after a `-`, as in `1.0.0-beta`.
+    pre: string = ""
+}
+
+export function parse_version(text: string) -> Option<Version> {
+    let end = match index_of(text, "-") {
+        Some(place) => place
+        None => len(text)
+    };
+    let numbers = slice(text, 0, end);
+    let pre = end < len(text) ? slice(text, end + 1, len(text)) : "";
+    if (end < len(text) && !is_pre(pre)) return None;
+
+    let parts = split(numbers, ".");
+    if (len(parts) != 3) return None;
+    for (part in parts) if (!is_number(part)) return None;
+
+    return Some(Version {
+        major: number(parts[0]),
+        minor: number(parts[1]),
+        patch: number(parts[2]),
+        pre: pre
+    });
+}
+
+function is_number(text: string) -> bool {
+    let data = bytes(text);
+    if (len(data) == 0 || len(data) > 9) return false;
+    for (i in range(0, len(data))) if (data[i] < 48 || data[i] > 57) return false;
+
+    return len(data) == 1 || data[0] != 48;
+}
+
+function is_pre(text: string) -> bool {
+    let data = bytes(text);
+    for (i in range(0, len(data))) {
+        let byte = data[i];
+        let is_letter = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122);
+        if (!is_letter && !(byte >= 48 && byte <= 57) && byte != 45 && byte != 46) return false;
+    }
+
+    return len(data) > 0;
+}
+
+function number(text: string) -> i64 {
+    return match parse_i64(text) {
+        Some(value) => value
+        None => 0i64
+    };
+}
+
+# More than 0 if `left` is newer, less than 0 if `right` is, and 0 if they are the same.
+export function compare(left: Version, right: Version) -> i32 {
+    if (left.major != right.major) return left.major > right.major ? 1 : -1;
+    if (left.minor != right.minor) return left.minor > right.minor ? 1 : -1;
+    if (left.patch != right.patch) return left.patch > right.patch ? 1 : -1;
+    if (left.pre == right.pre) return 0;
+
+    # `1.0.0-beta` comes before `1.0.0`.
+    if (left.pre == "") return 1;
+    if (right.pre == "") return -1;
+
+    return compare_pre(split(left.pre, "."), split(right.pre, "."));
+}
+
+function compare_pre(left: list<string>, right: list<string>) -> i32 {
+    for (i in range(0, len(left))) {
+        if (i >= len(right)) return 1;
+        if (left[i] == right[i]) skip;
+        if (is_number(left[i]) && is_number(right[i])) return number(left[i]) > number(right[i]) ? 1 : -1;
+        if (is_number(left[i])) return -1;
+        if (is_number(right[i])) return 1;
+
+        return compare_texts(left[i], right[i]);
+    }
+
+    return len(left) < len(right) ? -1 : 0;
+}
+
+# The order of two texts by their bytes.
+export function compare_texts(left: string, right: string) -> i32 {
+    let a = bytes(left);
+    let b = bytes(right);
+    for (i in range(0, len(a))) {
+        if (i >= len(b)) return 1;
+        if (a[i] != b[i]) return a[i] > b[i] ? 1 : -1;
+    }
+
+    return len(a) < len(b) ? -1 : 0;
+}
+
+# `1.2` is 1.2.0 or anything newer before 2.0, `0.3` anything before 0.4, and `=1.2.3` only
+# that version.
+export function is_range(text: string) -> bool {
+    if (starts_with(text, "=")) return is_version(slice(text, 1, len(text)));
+
+    let parts = split(text, ".");
+    for (part in parts) if (!is_number(part)) return false;
+
+    return len(parts) <= 3;
+}
+
+export function is_version(text: string) -> bool {
+    return match parse_version(text) {
+        Some(version) => true
+        None => false
+    };
+}
+
+# Whether a version is in a range. No range at all takes every version that is finished.
+export function fits(wanted: string, version: string) -> bool {
+    if (starts_with(wanted, "=")) return slice(wanted, 1, len(wanted)) == version;
+
+    return match parse_version(version) {
+        Some(found) => found.pre == "" && (wanted == "" || in_range(split(wanted, "."), found))
+        None => false
+    };
+}
+
+function in_range(wanted: list<string>, found: Version) -> bool {
+    let least = Version {
+        major: number(wanted[0]),
+        minor: len(wanted) > 1 ? number(wanted[1]) : 0i64,
+        patch: len(wanted) > 2 ? number(wanted[2]) : 0i64
+    };
+    if (compare(found, least) < 0 || found.major != least.major) return false;
+
+    # Before 1.0, a new minor version may change anything, and before 0.1, a new patch may.
+    if (least.major > 0 || len(wanted) == 1) return true;
+    if (found.minor != least.minor) return false;
+
+    return least.minor > 0 || len(wanted) == 2 || found.patch == least.patch;
+}
+
+# The range that a new dependency gets: `1.4` for 1.4.2.
+export function range_of(version: string) -> string {
+    return match parse_version(version) {
+        Some(found) => found.pre == "" ? "{found.major}.{found.minor}" : "=" + version
+        None => version
+    };
+}
