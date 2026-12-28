@@ -98,13 +98,27 @@ function place_of(need: Need) -> string {
     return starts_with(need.path, "/") || starts_with(need.path, "~/") ? need.path : "../" + need.path;
 }
 
+# Whether a file is called like `m20260115_093000_create_products.xen`. Others are for code
+# that migrations share.
+function is_migration(file: string) -> bool {
+    if (!ends_with(file, ".xen") || len(file) < 22) return false;
+
+    let mut shape = "";
+    for (i in range(0, 17)) {
+        let letter = slice(file, i, i + 1);
+        shape = shape + (contains("0123456789", letter) ? "0" : letter);
+    }
+
+    return shape == "m00000000_000000_";
+}
+
 # `lib.xen` has every migration in the folder, in the order of their names.
 function write_list(root: string) -> null {
     let folder = root + "/migration/src";
     let mut imports: list<string> = [];
     let mut entries: list<string> = [];
     for (file in names_in(folder)) {
-        if (!starts_with(file, "m") || !ends_with(file, ".xen") || file == "main.xen") skip;
+        if (!is_migration(file)) skip;
 
         let name = slice(file, 0, len(file) - 4);
         imports = append(imports, "grab * as {name} from \"{name}\";\n");
