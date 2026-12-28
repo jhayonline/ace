@@ -1,0 +1,195 @@
+grab { args } from "std::env";
+grab { become } from "std::process";
+grab { is_file } from "std::fs";
+grab { split, slice } from "std::text";
+grab { Need, find_project, read_manifest, parse_manifest, is_name, address, with_dependency, without_dependency } from "manifest";
+grab { Release } from "resolver";
+grab { read_lock, sync, sync_all } from "sync";
+grab { tagged_releases } from "registry";
+grab { is_range, range_of } from "versions";
+grab { prepare_git } from "git";
+grab { publish } from "publish";
+grab { fail, note, part, setting, output_of, read_file, write_file } from "tools";
+
+const VERSION: string = "0.1.0";
+
+const HELP: string = "ace gets packages for Xenith projects
+
+  ace new <name>        start a project
+  ace grab <package>    add a package: orm, orm@1.2 or github.com/ama/orm
+  ace drop <package>    remove a package
+  ace update [package]  get newer versions that still fit
+  ace run [words]       get what is missing, then run the project
+  ace build, ace check  the same, then build or only check it
+  ace test              run the project in `tests`
+  ace publish           put this package on the list
+  ace --version         say the version of ace";
+
+# The compiler.
+function xenith() -> string {
+    return setting("ACE_XENITH", "xenith");
+}
+
+function hand_over(program: string, arguments: list<string>) -> null {
+    let error = become(program, arguments);
+    fail("can't start {program}: {error.message}");
+}
+
+function start(name: string) -> null {
+    output_of(xenith(), ["new", name]);
+    write_file(name + "/.gitignore", "target/\n.ace/\n");
+    note("Made {name}. Start it with: cd {name} && ace run");
+}
+
+# --- grab and drop ---
+
+# What a word of `ace grab` asks for: `orm`, `orm@1.2` or `github.com/ama/orm@1.2`.
+function need_for(word: string, by: string) -> Need {
+    let parts = split(word, "@");
+    let last = parts[len(parts) - 1];
+    let has_range = len(parts) > 1 && last != "" && is_range(last);
+    let place = has_range ? slice(word, 0, len(word) - len(last) - 1) : word;
+    let wanted = has_range ? last : "";
+
+    if (len(parts) == 2 && is_name(parts[0]) && !has_range) fail("`{last}` isn't a version: write it like 1.2 or =1.2.3");
+    if (is_name(place)) {
+        return Need {
+            name: place,
+            wanted: wanted,
+            by: by
+        };
+    }
+
+    let git = address(place);
+    return Need {
+        name: tagged_releases(git)[0].name,
+        wanted: wanted,
+        git: git,
+        by: by
+    };
+}
+
+# What comes after the `=` in the manifest.
+function entry_of(need: Need, releases: list<Release>) -> string {
+    let mut wanted = need.wanted;
+    # Without a version, the one that it got decides.
+    for (release in releases) if (release.name == need.name && wanted == "") wanted = range_of(release.version);
+
+    let version = serialize(wanted);
+    return need.git == "" ? version : "{{ git = " + serialize(need.git) + ", version = " + version + " }}";
+}
+
+function grab_packages(words: list<string>) -> null {
+    if (len(words) == 0) fail("say which package to grab, as in `ace grab toml`");
+
+    let folder = find_project();
+    let mut manifest = read_manifest(folder);
+    let mut wanted: list<Need> = [];
+    let mut names: list<string> = [];
+    for (word in words) {
+        let need = need_for(word, manifest.name);
+        if (need.name == manifest.name) fail("a package can't need itself");
+        if (contains(names, need.name)) fail("`{need.name}` is there twice");
+        wanted = append(wanted, need);
+        names = append(names, need.name);
+    }
+
+    let mut needs = wanted;
+    for (need in manifest.needs) if (!contains(names, need.name)) needs = append(needs, need);
+    manifest.needs = needs;
+
+    # The manifest only changes once everything is there.
+    let releases = sync(folder, manifest, true, names);
+    let mut text = read_file(folder + "/xenith.toml");
+    for (need in wanted) text = with_dependency(text, need.name, entry_of(need, releases));
+    write_file(folder + "/xenith.toml", text);
+}
+
+function drop_packages(names: list<string>) -> null {
+    if (len(names) == 0) fail("say which package to drop, as in `ace drop toml`");
+
+    let folder = find_project();
+    let place = folder + "/xenith.toml";
+    let mut text = read_file(place);
+    for (name in names) {
+        let before = text;
+        text = without_dependency(text, name);
+        if (text == before) fail("this project has no line for `{name}` under [dependencies]");
+    }
+
+    let releases = sync(folder, parse_manifest(text, place), false, names);
+    write_file(place, text);
+    for (release in releases) if (contains(names, release.name)) note("`{release.name}` stays, because another package needs it.");
+}
+
+function update_packages(names: list<string>) -> null {
+    let folder = find_project();
+    let mut there: list<string> = [];
+    for (release in read_lock(folder)) there = append(there, release.name);
+    for (name in names) if (!contains(there, name)) fail("this project doesn't use `{name}`");
+
+    let before = read_lock(folder);
+    let after = sync(folder, read_manifest(folder), true, names);
+    if (serialize(before) == serialize(after)) note("Everything is as new as the versions in xenith.toml allow.");
+}
+
+# --- Running ---
+
+# Hands over to the compiler when all packages are there.
+function compile(command: string, words: list<string>) -> null {
+    sync_all(find_project());
+    hand_over(xenith(), [command] + words);
+}
+
+function run_tests() -> null {
+    let folder = find_project() + "/tests";
+    if (!is_file(folder + "/xenith.toml")) fail("there are no tests: they are a project of their own in the folder `tests`");
+
+    sync_all(folder);
+    hand_over("sh", ["-c", "cd \"$1\" && exec \"$2\" run", "sh", folder, xenith()]);
+}
+
+function rest_of(words: list<string>) -> list<string> {
+    return part(words, 2, len(words));
+}
+
+function follow(command: string, words: list<string>) -> null {
+    if (command == "grab") return grab_packages(words);
+    if (command == "drop") return drop_packages(words);
+    if (command == "update") return update_packages(words);
+    if (command == "run" || command == "build" || command == "check") return compile(command, words);
+
+    if (command == "new") {
+        if (len(words) != 1) fail("say the name of the project, as in `ace new shop`");
+        return start(words[0]);
+    }
+
+    if (len(words) > 0) fail("`ace {command}` takes no more words");
+    if (command == "test") return run_tests();
+    if (command == "publish") return publish(xenith());
+
+    fail("there is no command `{command}`; `ace help` shows those that there are");
+}
+
+function main() -> i32 {
+    let words = args();
+    let command = len(words) > 1 ? words[1] : "help";
+    if (command == "help" || command == "--help" || command == "-h") {
+        echo(HELP);
+        return 0;
+    }
+    if (command == "--version" || command == "-V") {
+        echo("ace {VERSION}");
+        return 0;
+    }
+
+    try {
+        prepare_git();
+        follow(command, rest_of(words));
+    } catch (error) {
+        note("error: {error.message}");
+        return 1;
+    }
+
+    return 0;
+}
