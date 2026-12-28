@@ -1,0 +1,167 @@
+grab { run } from "std::process";
+grab { read, write, rename, exists, create_dir, list_dir, FsError } from "std::fs";
+grab { get } from "std::env";
+grab { write_stderr } from "std::io";
+grab { integer } from "std::random";
+grab { trim, slice, join } from "std::text";
+grab { compare_texts } from "versions";
+
+export function fail(message: string) -> null {
+    panic(message);
+}
+
+# Something that the user should know, which isn't what they asked for.
+export function note(message: string) -> null {
+    write_stderr(message + "\n");
+}
+
+# Runs a program and gives what it prints. What it says about a failure becomes the error.
+export function output_of(program: string, arguments: list<string>) -> string {
+    return match run(program, arguments) {
+        Pass(result) => result.status == 0 ? result.stdout : failed(program, trim(result.stderr))
+        Fail(error) => failed(program, error.message)
+    };
+}
+
+function failed(program: string, reason: string) -> string {
+    fail("{program}: {reason}");
+
+    return "";
+}
+
+export function works(program: string, arguments: list<string>) -> bool {
+    return match run(program, arguments) {
+        Pass(result) => result.status == 0
+        Fail(error) => false
+    };
+}
+
+function about(path: string, error: FsError) -> null {
+    fail("{path}: {error.message}");
+}
+
+export function read_file(path: string) -> string {
+    return match read(path) {
+        Pass(text) => text
+        Fail(error) => unread(path, error)
+    };
+}
+
+function unread(path: string, error: FsError) -> string {
+    about(path, error);
+
+    return "";
+}
+
+export function write_file(path: string, text: string) -> null {
+    match write(path, text) {
+        Pass(done) => done
+        Fail(error) => about(path, error)
+    }
+}
+
+export function make_folder(path: string) -> null {
+    match create_dir(path) {
+        Pass(done) => done
+        Fail(error) => about(path, error)
+    }
+}
+
+# The names in a folder in a fixed order, and none if there is no such folder.
+export function names_in(folder: string) -> list<string> {
+    let none: list<string> = [];
+    if (!exists(folder)) return none;
+
+    return match list_dir(folder) {
+        Pass(names) => sorted(names)
+        Fail(error) => none
+    };
+}
+
+# The items from `start` up to, not including, `end`.
+export function part<T>(items: list<T>, start: i32, end: i32) -> list<T> {
+    let mut found: list<T> = [];
+    for (i in range(start, end)) found = append(found, items[i]);
+
+    return found;
+}
+
+# A new map with one more entry. The old one stays as it is.
+export function with_entry<T>(entries: map<string, T>, name: string, value: T) -> map<string, T> {
+    let mut changed: map<string, T> = {};
+    for (key, entry in entries) changed[key] = entry;
+    changed[name] = value;
+
+    return changed;
+}
+
+export function sorted(names: list<string>) -> list<string> {
+    if (len(names) < 2) return names;
+
+    let half = len(names) / 2;
+    let left = sorted(part(names, 0, half));
+    let right = sorted(part(names, half, len(names)));
+
+    let mut all: list<string> = [];
+    let mut l = 0;
+    let mut r = 0;
+    while (l < len(left) || r < len(right)) {
+        if (r >= len(right) || (l < len(left) && compare_texts(left[l], right[r]) <= 0)) {
+            all = append(all, left[l]);
+            l += 1;
+        } else {
+            all = append(all, right[r]);
+            r += 1;
+        }
+    }
+
+    return all;
+}
+
+# Removes a file or folder of ace's own. `rm` doesn't follow links out of it.
+export function remove_tree(path: string) -> null {
+    output_of("rm", ["-rf", "--", path]);
+}
+
+# A place to prepare a folder in, so that one that was interrupted never looks finished.
+export function part_of(folder: string) -> string {
+    let number = integer(1i64, 1000000000000i64);
+
+    return "{folder}.{number}.part";
+}
+
+# Another ace may have been faster, and then its folder stays.
+export function put_in_place(part: string, folder: string) -> null {
+    match rename(part, folder) {
+        Pass(done) => done
+        Fail(error) => exists(folder) ? remove_tree(part) : about(folder, error)
+    }
+}
+
+export function hex(data: bytes) -> string {
+    let digits = "0123456789abcdef";
+    let mut parts: list<string> = [];
+    for (i in range(0, len(data))) {
+        let high = data[i] / 16;
+        let low = data[i] - high * 16;
+        parts = append(parts, slice(digits, high, high + 1) + slice(digits, low, low + 1));
+    }
+
+    return join(parts, "");
+}
+
+# A setting from the environment, or the second value.
+export function setting(name: string, otherwise: string) -> string {
+    let found = get(name);
+
+    return found[1] && found[0] != "" ? found[0] : otherwise;
+}
+
+# Where ace keeps what it fetched, for all projects.
+export function home() -> string {
+    let user = setting("HOME", "");
+    let folder = setting("ACE_HOME", user == "" ? "" : user + "/.ace");
+    if (folder == "") fail("there is no home folder: set ACE_HOME to a folder that ace can use");
+
+    return folder;
+}
