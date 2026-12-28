@@ -1,0 +1,166 @@
+grab { read_toml, write_toml } from "toml";
+grab { exists } from "std::fs";
+grab { starts_with, slice, split, join } from "std::text";
+grab { Manifest, read_manifest } from "manifest";
+grab { Release, Answer, Conflict, key_of, solve, needs_of, reason_of, picks_of } from "resolver";
+grab { known_releases, check_release } from "registry";
+grab { fetch, install } from "store";
+grab { fail, note, part, setting, sorted, read_file, write_file, remove_tree } from "tools";
+
+# `ace.lock` has the exact release of every package, so that everyone gets the same ones.
+struct Lock {
+    # Of the format of this file.
+    version: i32 = 1,
+    packages: list<Release> = []
+}
+
+const NOTE: string = "# Written by ace. Keep it in git, so that everyone gets the same packages.\n";
+
+function lock_path(folder: string) -> string {
+    return folder + "/ace.lock";
+}
+
+export function read_lock(folder: string) -> list<Release> {
+    let none: list<Release> = [];
+    if (!exists(lock_path(folder))) return none;
+
+    try {
+        let lock: Lock = read_toml(read_file(lock_path(folder)));
+        if (lock.version != 1) fail("it is from a newer ace, so update ace");
+
+        for (release in lock.packages) check_release(release);
+
+        return lock.packages;
+    } catch (error) {
+        panic("ace.lock: {error.message}");
+    }
+}
+
+function write_lock(folder: string, releases: list<Release>) -> null {
+    if (len(releases) == 0) {
+        if (exists(lock_path(folder))) remove_tree(lock_path(folder));
+        return;
+    }
+
+    let text = NOTE + write_toml(Lock {
+        packages: releases
+    });
+    if (!exists(lock_path(folder)) || read_file(lock_path(folder)) != text) write_file(lock_path(folder), text);
+}
+
+# What the project needs from the lock file, if that still has everything.
+function from_lock(manifest: Manifest, locked: list<Release>) -> Answer {
+    let mut known: map<string, list<Release>> = {};
+    let mut needs = manifest.needs;
+    for (release in locked) {
+        known[key_of(release.name, release.listed ? "" : release.git)] = [release];
+        needs = needs + needs_of(release);
+    }
+
+    for (need in needs) {
+        if (need.path == "" && !contains(known, key_of(need.name, need.git))) {
+            return Stuck(Conflict {
+                reason: "`{need.name}` isn't in ace.lock"
+            });
+        }
+    }
+
+    return solve(manifest.needs, known);
+}
+
+# An answer with new releases. Those in `kept` only change if they have to.
+function look_up(manifest: Manifest, kept: list<Release>) -> Answer {
+    let answer = solve(manifest.needs, known_releases(manifest.needs, kept));
+    let reason = reason_of(answer);
+    if (reason != "") fail(reason);
+
+    return answer;
+}
+
+# Gets everything that the project in this folder needs. With `change`, the packages in `newer`
+# may become newer, or all of them if it is empty. It gives the releases that it chose.
+export function sync(folder: string, manifest: Manifest, change: bool, newer: list<string>) -> list<Release> {
+    let locked = read_lock(folder);
+    let mut kept: list<Release> = [];
+    for (release in locked) {
+        if (!change || (len(newer) > 0 && !contains(newer, release.name))) kept = append(kept, release);
+    }
+
+    let mut answer = from_lock(manifest, locked);
+    if (change || reason_of(answer) != "") answer = look_up(manifest, kept);
+    let picks = picks_of(answer);
+
+    let mut releases: list<Release> = [];
+    for (name in sorted_names(picks)) {
+        let mut release = picks[name];
+        if (release.fingerprint == "") release.fingerprint = fetch(release)[1];
+        releases = append(releases, release);
+    }
+
+    install(folder, releases);
+    write_lock(folder, releases);
+    tell(locked, releases);
+
+    return releases;
+}
+
+function sorted_names(picks: map<string, Release>) -> list<string> {
+    let mut names: list<string> = [];
+    for (name, release in picks) names = append(names, name);
+
+    return sorted(names);
+}
+
+function version_in(releases: list<Release>, name: string) -> string {
+    for (release in releases) if (release.name == name) return release.version;
+
+    return "";
+}
+
+# Says what is different now.
+function tell(before: list<Release>, after: list<Release>) -> null {
+    for (release in after) {
+        let old = version_in(before, release.name);
+        if (old == "") note("  added    {release.name} {release.version}");
+        if (old != "" && old != release.version) note("  changed  {release.name} {old} to {release.version}");
+    }
+    for (release in before) if (version_in(after, release.name) == "") note("  removed  {release.name} {release.version}");
+}
+
+# Gets what the project needs, and what those packages need that it takes from folders. Each
+# of them has an `.ace` of its own.
+export function sync_all(folder: string) -> null {
+    sync_from(folder, [folder]);
+}
+
+# The folders that are done, with this one.
+function sync_from(folder: string, seen: list<string>) -> list<string> {
+    let manifest = read_manifest(folder);
+    let nothing_new: list<string> = [];
+    sync(folder, manifest, false, nothing_new);
+
+    let mut visited = seen;
+    for (need in manifest.needs) {
+        if (need.path == "") skip;
+        let place = local_folder(folder, need.path);
+        if (contains(visited, place) || !exists(place + "/xenith.toml")) skip;
+        visited = sync_from(place, append(visited, place));
+    }
+
+    return visited;
+}
+
+# The full path, without `..` in it, so that every folder has only one.
+function local_folder(folder: string, path: string) -> string {
+    let whole = starts_with(path, "~/") ? setting("HOME", "") + slice(path, 1, len(path)) : path;
+    let mut parts: list<string> = [];
+    for (name in split(starts_with(whole, "/") ? whole : folder + "/" + whole, "/")) {
+        if (name == ".." && len(parts) > 0) {
+            parts = part(parts, 0, len(parts) - 1);
+        } else if (name != "" && name != ".") {
+            parts = append(parts, name);
+        }
+    }
+
+    return "/" + join(parts, "/");
+}
