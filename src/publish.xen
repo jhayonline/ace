@@ -1,0 +1,130 @@
+grab { write_toml } from "toml";
+grab { is_file } from "std::fs";
+grab { trim, starts_with } from "std::text";
+grab { Manifest, find_project, read_manifest, is_name, address, public_address } from "manifest";
+grab { Release } from "resolver";
+grab { Listed, Listing, list_address, listing_path, find_listing, needs_map } from "registry";
+grab { is_version } from "versions";
+grab { git_in, fetch_repository } from "git";
+grab { fetch } from "store";
+grab { sync_all } from "sync";
+grab { fail, note, home, make_folder, output_of, write_file, remove_tree, works } from "tools";
+
+# Puts the package in this folder on the list. Everything is checked before the first thing
+# that others can see.
+export function publish(compiler: string) -> null {
+    let folder = find_project();
+    let manifest = read_manifest(folder);
+    let name = manifest.name;
+    let version = manifest.version;
+    check_manifest(folder, manifest);
+    check_work(folder);
+
+    let git = public_address(trim(git_in(folder, ["remote", "get-url", "origin"])));
+    let listing = listing_for(name, git);
+    if (contains(listing.versions, version)) fail("`{name}` {version} is on the list already: raise the version in xenith.toml");
+    check_code(folder, compiler);
+
+    let commit = tag_release(folder, "v" + version);
+    let release = Release {
+        name: name,
+        version: version,
+        git: git,
+        commit: commit
+    };
+    # This is what others get, so it comes from the repository and not from this folder.
+    fetch_repository(git);
+    let print = fetch(release)[1];
+
+    add_to_list(listing, version, Listed {
+        commit: commit,
+        fingerprint: print,
+        needs: needs_map(manifest)
+    });
+    note("Published {name} {version}. Others can get it with: ace grab {name}");
+}
+
+function check_manifest(folder: string, manifest: Manifest) -> null {
+    if (!is_name(manifest.name)) fail("`{manifest.name}` can't be the name of a package: use a to z, digits and _");
+    if (!is_version(manifest.version)) fail("the version in xenith.toml has to be one like 1.2.3");
+    if (!is_file(folder + "/src/lib.xen")) fail("a package needs the file src/lib.xen, which others import");
+    for (need in manifest.needs) {
+        if (need.path != "") fail("`{need.name}` comes from a folder that others don't have: use a version instead");
+        if (need.git != "") fail("`{need.name}` isn't on the list, and a package that is on it can only need others that are");
+    }
+}
+
+function check_work(folder: string) -> null {
+    if (trim(git_in(folder, ["rev-parse", "--show-prefix"])) != "") fail("xenith.toml has to be at the top of the repository");
+    if (trim(git_in(folder, ["status", "--porcelain"])) != "") fail("there are changes that aren't committed");
+}
+
+# The code compiles, and its tests pass.
+function check_code(folder: string, compiler: string) -> null {
+    sync_all(folder);
+    output_of("sh", ["-c", "cd \"$1\" && \"$2\" check", "sh", folder, compiler]);
+    if (is_file(folder + "/tests/xenith.toml")) {
+        note("Running the tests...");
+        sync_all(folder + "/tests");
+        output_of("sh", ["-c", "cd \"$1\" && \"$2\" run", "sh", folder + "/tests", compiler]);
+    }
+}
+
+# What the list has for this name now, or a new entry.
+function listing_for(name: string, git: string) -> Listing {
+    let found = match find_listing(fetch_repository(list_address()), name) {
+        Some(listing) => listing
+        None => Listing {
+            name: name,
+            git: git
+        }
+    };
+    if (address(found.git) != git) fail("the name `{name}` belongs to {found.git}");
+
+    return found;
+}
+
+# Makes the tag of this version if it isn't there, and gives its commit.
+function tag_release(folder: string, tag: string) -> string {
+    let head = trim(git_in(folder, ["rev-parse", "HEAD"]));
+    if (works("git", ["-C", folder, "rev-parse", "--verify", "--quiet", "refs/tags/" + tag])) {
+        let tagged = trim(git_in(folder, ["rev-parse", tag + "^{{commit}}"]));
+        if (tagged != head) fail("the tag {tag} is on another commit: raise the version in xenith.toml");
+    } else {
+        git_in(folder, ["tag", tag]);
+    }
+    git_in(folder, ["push", "--quiet", "origin", "refs/tags/" + tag]);
+
+    return head;
+}
+
+function add_to_list(listing: Listing, version: string, entry: Listed) -> null {
+    let mut changed = listing;
+    changed.versions[version] = entry;
+    let name = listing.name;
+    let text = write_toml(changed);
+    let folder = home() + "/publish";
+    let path = listing_path(name);
+
+    remove_tree(folder);
+    make_folder(home());
+    output_of("git", ["clone", "--quiet", "--depth", "1", "--", clone_address(), folder]);
+    make_folder(folder + "/packages");
+    write_file(folder + "/" + path, text);
+    git_in(folder, ["add", "--", path]);
+    git_in(folder, ["commit", "--quiet", "-m", "feat: add {name} {version}"]);
+    try {
+        git_in(folder, ["push", "--quiet", "origin", "HEAD"]);
+    } catch (error) {
+        let list = list_address();
+        fail("you can't write to the list yourself. Open a pull request at {list} with this as {path}:\n\n{text}");
+    }
+    remove_tree(folder);
+}
+
+# A local list, as in tests, needs another form for `--depth`.
+function clone_address() -> string {
+    let list = list_address();
+
+    return starts_with(list, "/") ? "file://" + list : list;
+}
