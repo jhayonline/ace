@@ -190,6 +190,44 @@ printf '[package]\nname = "tests"\nversion = "0.1.0"\nedition = "2028"\n\n[depen
 printf 'grab { loud } from "words";\nfunction main() -> i32 {\n    echo(loud("tested"));\n    return 0;\n}\n' > tests/src/main.xen
 says "tested!!" "$ace" test
 
+if [ -n "${XORM:-}" ]; then
+    echo "- migrations"
+    git clone -q --bare "$XORM" "$root/xorm.git"
+    git -C "$root/xorm.git" tag v0.1.0
+    project shop ''
+    refuses "doesn't use xorm yet" "$ace" migrate generate create_products
+    says "added    xorm 0.1.0" "$ace" grab "$root/xorm.git"
+    refuses "has no migrations" "$ace" migrate
+    refuses "use a to z" "$ace" migrate generate "Create Products"
+    says "Made migration/src/m" "$ace" migrate generate create_order_items
+    refuses "which database" "$ace" migrate up
+    echo 'DATABASE_URL="sqlite://shop.db"' > .env
+    says "pending  m" "$ace" migrate status
+    says "Applied m" "$ace" migrate
+    [ -f shop.db ] || fail "the database isn't in the folder of the project"
+    says "Nothing to do" "$ace" migrate up
+    cd migration/src && says "applied  m" "$ace" migrate status && cd ../..
+
+    "$ace" migrate generate add_note 2> /dev/null
+    refuses "write what this migration changes. Nothing of it was kept" "$ace" migrate up
+    rm migration/src/m*_add_note.xen
+    first=$(ls migration/src/m*_create_order_items.xen)
+    echo '# only a comment' >> "$first"
+    says "Nothing to do" "$ace" migrate up
+    sed 's/\.if_not_exists()//' "$first" > changed && cp "$first" kept && cp changed "$first"
+    refuses "was changed after it ran" "$ace" migrate up
+    cp kept "$first"
+    says "Took back" "$ace" migrate down
+    refuses "isn't a number" "$ace" migrate up many
+    says "Applied" "$ace" migrate up 1
+    says "Dropped all tables" "$ace" migrate fresh
+
+    # A program can run them itself when it starts.
+    printf 'migration = { path = "migration" }\n' >> xenith.toml
+    printf 'grab { Database } from "xorm";\ngrab { Migrator } from "xorm/migration";\ngrab { migrations } from "migration";\n\nasync function main() -> i32 {\n    let db = await Database::connect("sqlite://new.db");\n    echo("ran {await Migrator::up(db, migrations(), None)}");\n    return 0;\n}\n' > src/main.xen
+    says "ran 1" "$ace" run
+fi
+
 echo "- several at once"
 rm -rf "$ACE_HOME"
 names="m1 m2 m3 m4 m5 m6 m7 m8"
