@@ -1,4 +1,4 @@
-grab { Need, read_manifest } from "manifest";
+grab { xorm_for } from "xorm";
 grab { sync_all } from "sync";
 grab { fail, note, names_in, read_file, write_file, make_folder, output_of } from "tools";
 grab { exists, is_file } from "std::fs";
@@ -75,27 +75,11 @@ function stamp() -> string {
 }
 
 function start(root: string, folder: string) -> null {
-    let source = xorm_for(root);
+    let source = xorm_for(root, "..");
     make_folder(folder + "/src");
     write_file(folder + "/.gitignore", "target/\n.ace/\n");
     write_file(folder + "/xenith.toml", "[package]\nname = \"migration\"\nversion = \"0.1.0\"\nedition = \"2028\"\n\n[dependencies]\n# The one that the project uses, so that both have the same version.\nxorm = {{ path = {source} }}\n");
     write_file(folder + "/src/main.xen", "grab {{ run_cli }} from \"xorm/migration\";\ngrab {{ migrations }} from \"lib\";\n\n# Started by `ace migrate`.\nasync function main() -> i32 {{\n    return await run_cli(migrations());\n}}\n");
-}
-
-# Where the project has xorm, as the folder `migration` sees it.
-function xorm_for(root: string) -> string {
-    for (need in read_manifest(root).needs) {
-        if (need.name == "xorm") return serialize(place_of(need));
-    }
-
-    fail("this project doesn't use xorm yet: run `ace grab xorm` first");
-    return "";
-}
-
-function place_of(need: Need) -> string {
-    if (need.path == "") return "../.ace/packages/xorm";
-
-    return starts_with(need.path, "/") || starts_with(need.path, "~/") ? need.path : "../" + need.path;
 }
 
 # Whether a file is called like `m20260115_093000_create_products.xen`. Others are for code

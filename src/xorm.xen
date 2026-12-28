@@ -1,0 +1,20 @@
+grab { Need, read_manifest } from "manifest";
+grab { fail } from "tools";
+grab { starts_with } from "std::text";
+
+# Where a project has xorm, for a program of its own in another folder. `up` leads from there
+# to the project.
+export function xorm_for(root: string, up: string) -> string {
+    for (need in read_manifest(root).needs) {
+        if (need.name == "xorm") return serialize(place_of(need, up));
+    }
+
+    fail("this project doesn't use xorm yet: run `ace grab xorm` first");
+    return "";
+}
+
+function place_of(need: Need, up: string) -> string {
+    if (need.path == "") return up + "/.ace/packages/xorm";
+
+    return starts_with(need.path, "/") || starts_with(need.path, "~/") ? need.path : up + "/" + need.path;
+}
