@@ -10,6 +10,7 @@ grab { is_range, range_of } from "versions";
 grab { prepare_git } from "git";
 grab { publish } from "publish";
 grab { migrate } from "migrate";
+grab { generate } from "generate";
 grab { fail, note, part, setting, output_of, read_file, write_file } from "tools";
 
 const VERSION: string = "0.1.0";
@@ -26,6 +27,7 @@ const HELP: string = "ace gets packages for Xenith projects
   ace migrate           bring the tables up to date, with xorm
   ace migrate generate <name>   start a migration
   ace migrate down, status, fresh   take one back, list them, start again
+  ace generate entity   write a struct for each table of the database
   ace publish           put this package on the list
   ace --version         say the version of ace";
 
@@ -164,6 +166,7 @@ function follow(command: string, words: list<string>) -> null {
     if (command == "run" || command == "build" || command == "check") return compile(command, words);
 
     if (command == "migrate") return migrate(find_project(), words, xenith());
+    if (command == "generate") return generate(find_project(), words, xenith());
 
     if (command == "new") {
         if (len(words) != 1) fail("say the name of the project, as in `ace new shop`");
