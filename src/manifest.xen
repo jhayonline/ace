@@ -1,5 +1,5 @@
 grab { to_json } from "toml";
-grab { object_or_panic, parse_or_panic, kind_or_panic } from "std::json";
+grab { members } from "std::json";
 grab { exists } from "std::fs";
 grab { cwd } from "std::env";
 grab { split, join, trim, slice, starts_with, ends_with, index_of } from "std::text";
@@ -59,13 +59,13 @@ export function read_manifest(folder: string) -> Manifest {
 
 export function parse_manifest(text: string, place: string) -> Manifest {
     try {
-        let tables = object_or_panic(to_json(text));
+        let tables = members(to_json(text));
         if (!contains(tables, "package")) fail("[package] is missing");
 
         let package: Package = deserialize(tables["package"]);
         let mut needs: list<Need> = [];
         if (contains(tables, "dependencies")) {
-            for (name, value in object_or_panic(tables["dependencies"])) {
+            for (name, value in members(tables["dependencies"])) {
                 needs = append(needs, read_need(name, value, package.name));
             }
         }
@@ -83,7 +83,7 @@ export function parse_manifest(text: string, place: string) -> Manifest {
 function read_need(name: string, json: string, by: string) -> Need {
     if (!is_name(name)) fail("`{name}` can't be the name of a package: use a to z, digits and _");
 
-    let is_text = kind_or_panic(parse_or_panic(json)) == "string";
+    let is_text = starts_with(json, "\"");
     let source = is_text ? version_only(deserialize<string>(json)) : read_source(name, json);
     if (source.version != "" && !is_range(source.version)) {
         fail("`{source.version}` isn't a version for `{name}`: write it like 1.2 or =1.2.3");
@@ -107,7 +107,7 @@ function version_only(version: string) -> Source {
 }
 
 function read_source(name: string, json: string) -> Source {
-    for (key, value in object_or_panic(json)) {
+    for (key, value in members(json)) {
         if (key != "version" && key != "git" && key != "path") fail("`{name}` can't have `{key}`; it takes `version`, `git` or `path`");
     }
 
