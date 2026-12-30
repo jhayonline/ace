@@ -3,10 +3,10 @@ version = 1
 
 [[packages]]
 name = "toml"
-version = "0.1.0"
+version = "0.1.1"
 git = "https://github.com/jhayonline/toml"
 listed = true
-commit = "a288150efd1b9cc0c1616f8e46c87b2a95e7c023"
-fingerprint = "f7dff30ca39914aa2293fe1777df523fa3c07150f08427948b97542e6048cb5b"
+commit = "0be72d7c3cf5e1922964da6d3ce4d8c998ebd525"
+fingerprint = "397eb91a012e87bf2704319fc97ee725afe9ad16359df8140b2d272c7c6d517c"
 
 [packages.needs]
