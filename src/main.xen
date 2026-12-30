@@ -12,7 +12,7 @@ grab { publish } from "publish";
 grab { follow_xorm } from "xorm";
 grab { fail, note, part, setting, output_of, read_file, write_file } from "tools";
 
-const VERSION: string = "0.3.0";
+const VERSION: string = "0.3.1";
 
 const HELP: string = "ace gets packages for Xenith projects
 
